@@ -32,8 +32,8 @@ export default function StorageVideos({records,directory,driveEmail,recording,on
     const abort=new AbortController();controller.current=abort;
     setProgress({done:0,total:rows.length,bytes:0,totalBytes:rows.reduce((sum,row)=>sum+row.size,0),filename:'Đang chuẩn bị…',skipped:0});
     // Start directly from this click; the save picker must precede any async work.
-    const job=exportVideos(rows,`CamDongHang-${label}-${Date.now()}.zip`,{directory,level,signal:abort.signal,onProgress:value=>{if(mounted.current)setProgress(value);}});
-    void action(async()=>{try{const result=await job;setMessage(`Đã xuất ${result.saved} video vào ZIP.${result.skipped.length?` Có ${result.skipped.length} video không đọc được, xem CamDongHang-bao-cao.json trong ZIP.`:''}`);}catch(error){if(error instanceof DOMException&&error.name==='AbortError')setMessage('Đã hủy xuất ZIP. Các video gốc vẫn được giữ nguyên.');else throw error;}finally{controller.current=null;setProgress(null);}});
+    const job=exportVideos(rows,`PackDiary-${label}-${Date.now()}.zip`,{directory,level,signal:abort.signal,onProgress:value=>{if(mounted.current)setProgress(value);}});
+    void action(async()=>{try{const result=await job;setMessage(`Đã xuất ${result.saved} video vào ZIP.${result.skipped.length?` Có ${result.skipped.length} video không đọc được, xem PackDiary-bao-cao.json trong ZIP.`:''}`);}catch(error){if(error instanceof DOMException&&error.name==='AbortError')setMessage('Đã hủy xuất ZIP. Các video gốc vẫn được giữ nguyên.');else throw error;}finally{controller.current=null;setProgress(null);}});
   }
   function startDirect(destination:'folder'|'downloads'){
     if(working||recording||!directRows.length||destination==='folder'&&!directory)return;

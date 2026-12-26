@@ -22,5 +22,5 @@ export default function SetupGuide({recording,onAction}:{recording:boolean;onAct
     window.addEventListener('message',onMessage);
     return()=>window.removeEventListener('message',onMessage);
   },[]);
-  return <><button className="setup-guide-button" disabled={recording} onClick={open} title="Bố trí camera, quét mã, tự dừng và lưu video"><span aria-hidden="true">ⓘ</span> Hướng dẫn setup</button><dialog className="setup-guide-shell" ref={dialog} aria-label="Hướng dẫn setup CamDongHang" onClose={()=>{try{localStorage.setItem(seenKey,'1');}catch{}}}><iframe ref={frame} title="Hướng dẫn setup từng bước" src="/studio/setup-guide.html?platform=web"/></dialog></>;
+  return <><button className="setup-guide-button" disabled={recording} onClick={open} title="Bố trí camera, quét mã, tự dừng và lưu video"><span aria-hidden="true">ⓘ</span> Hướng dẫn setup</button><dialog className="setup-guide-shell" ref={dialog} aria-label="Hướng dẫn setup PackDiary" onClose={()=>{try{localStorage.setItem(seenKey,'1');}catch{}}}><iframe ref={frame} title="Hướng dẫn setup từng bước" src="/studio/setup-guide.html?platform=web"/></dialog></>;
 }

@@ -23,7 +23,7 @@ export async function writeVideoArchive(rows:ArchiveRecord[],sink:WritableStream
   }
   options.signal?.throwIfAborted();
   if(!included.length)throw new Error('Không có video gốc nào còn đọc được trên trình duyệt/thư mục của máy này. Nếu đã lưu Drive, hãy tải từ Drive.');
-  await archive.add('CamDongHang-bao-cao.json',new TextReader(JSON.stringify({createdAt:new Date().toISOString(),requested:rows.length,saved:included.length,included,skipped},null,2)),{signal:options.signal});
+  await archive.add('PackDiary-bao-cao.json',new TextReader(JSON.stringify({createdAt:new Date().toISOString(),requested:rows.length,saved:included.length,included,skipped},null,2)),{signal:options.signal});
   await archive.close();
   options.onProgress?.({done:rows.length,total:rows.length,bytes:totalBytes,totalBytes,filename:'Hoàn tất',skipped:skipped.length});
   return {saved:included.length,skipped};

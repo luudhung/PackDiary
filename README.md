@@ -1,4 +1,4 @@
-# CamDongHang Web
+# PackDiary Web
 
 Ứng dụng Next.js + TypeScript quay video đóng hàng, đọc QR/mã vạch tại trình duyệt. Phát triển bởi **@luudhung**.
 
@@ -68,7 +68,7 @@ http://localhost:3000/api/drive/callback
 
 ### Vercel
 
-Import đúng **branch `vercel`** của repo; branch `main` là bản offline Python. Framework Next.js, build command `npm run build`. Hoặc triển khai từ thư mục này bằng Vercel CLI:
+Dùng **Production Branch `vercel`** trong dự án Vercel hiện tại. Nhánh `main` chứa bản offline và được loại khỏi triển khai tự động. Bản offline có tại [GitHub Releases](https://github.com/luudhung/PackDiary/releases/latest). Framework Next.js, build command `npm run build`. Hoặc triển khai từ thư mục này bằng Vercel CLI:
 
 ```powershell
 npx vercel --prod
@@ -95,7 +95,7 @@ Camera nằm trong iframe cùng origin để cập nhật React không chen vào
 Muốn nhập lại engine từ bản offline:
 
 ```powershell
-node scripts/sync-studio.mjs F:/CamDongHang/public
+node scripts/sync-studio.mjs F:/PackDiary/public
 npm test
 npm run build
 ```
@@ -150,7 +150,7 @@ Mỗi video vẫn tự lưu vào thư mục đã chọn khi kết thúc quay. T�
 
 Trong **Lưu trữ**, phía dưới danh sách video có bộ lọc ngày, ô tích từng video và các nút **Tải toàn bộ (ZIP)**, **Tải ngày đã chọn (ZIP)**, **Tải các video đã chọn**. Chọn tất cả áp dụng cho toàn bộ bộ lọc, kể cả những video chưa bấm Hiện thêm. Các video vẫn tự lưu như cũ; ZIP chỉ dùng khi cần tải dự phòng.
 
-ZIP được tạo trong Web Worker bằng tài nguyên của máy đang tải, không gửi video lên server. Có chế độ gom ZIP nhanh hoặc nén DEFLATE. Chrome/Edge dùng hộp thoại lưu để ghi từng phần trực tiếp ra ổ đĩa, ZIP64 hỗ trợ hơn 4 GB; trình duyệt không hỗ trợ hộp thoại lưu dùng tải Blob với giới hạn 512 MB mỗi ZIP. Giữ nguyên chất lượng video. Có tiến độ và nút hủy; lỗi ổ đĩa/hủy không xóa video gốc. Bản gốc không còn đọc được sẽ được liệt kê trong `CamDongHang-bao-cao.json` trong ZIP và thông báo số lượng thiếu; không âm thầm báo tải đủ.
+ZIP được tạo trong Web Worker bằng tài nguyên của máy đang tải, không gửi video lên server. Có chế độ gom ZIP nhanh hoặc nén DEFLATE. Chrome/Edge dùng hộp thoại lưu để ghi từng phần trực tiếp ra ổ đĩa, ZIP64 hỗ trợ hơn 4 GB; trình duyệt không hỗ trợ hộp thoại lưu dùng tải Blob với giới hạn 512 MB mỗi ZIP. Giữ nguyên chất lượng video. Có tiến độ và nút hủy; lỗi ổ đĩa/hủy không xóa video gốc. Bản gốc không còn đọc được sẽ được liệt kê trong `PackDiary-bao-cao.json` trong ZIP và thông báo số lượng thiếu; không âm thầm báo tải đủ.
 
 Cần mở đúng máy, đúng trình duyệt và tài khoản đã quay để lấy các video còn trong IndexedDB. Video chỉ có trên Drive phải tải từ Drive. Thử nghiệm: `npm test` bao gồm quyền bị thu hồi, ghi/đóng file thất bại, lưu bù giữ nguyên dữ liệu, cô lập tài khoản, ZIP STORE/DEFLATE, Unicode/tên trùng, báo video thiếu, hủy và lỗi ổ đĩa.
 

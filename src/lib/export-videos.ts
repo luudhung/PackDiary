@@ -9,7 +9,7 @@ export function exportVideos(rows:RecordingSummary[],name:string,options:{direct
   const picker=(window as unknown as {showSaveFilePicker?:SavePicker}).showSaveFilePicker;
   // Invoke the picker before the first await: browsers require an active click.
   let target:Promise<ExportFile>|null;
-  try{target=picker?picker({suggestedName:name,types:[{description:'ZIP video CamDongHang',accept:{'application/zip':['.zip']}}]}):null;}
+  try{target=picker?picker({suggestedName:name,types:[{description:'ZIP video PackDiary',accept:{'application/zip':['.zip']}}]}):null;}
   catch(error){return Promise.reject(error);}
   const total=rows.reduce((sum,row)=>sum+row.size,0);
   if(!target&&total+rows.length*1024>fallbackLimit)return Promise.reject(new Error('Để xuất ZIP lớn hơn 512 MB trực tiếp ra ổ đĩa, mở bằng Chrome/Edge trên máy tính. Hoặc chọn ít video hơn để chia nhiều ZIP.'));

@@ -89,7 +89,7 @@ export default function MobileStudio({onRecording,onLibrary,onDesktop,suspended=
     stream.current?.getTracks().forEach(track=>track.stop());stream.current=null;setEnabled(false);setAudioActive(false);setTorch(false);setHasTorch(false);gate.current.reset();
     const current=()=>mounted.current&&generation.current===id&&!attempt.signal.aborted;
     try{
-      if(!navigator.mediaDevices?.getUserMedia)throw new Error('Mở CamDongHang trực tiếp bằng HTTPS trên Safari hoặc Chrome để dùng camera.');
+      if(!navigator.mediaDevices?.getUserMedia)throw new Error('Mở PackDiary trực tiếp bằng HTTPS trên Safari hoặc Chrome để dùng camera.');
       const width=resolution==='1080'?1920:1280,height=resolution==='1080'?1080:720;
       const pending=openMobileCamera({facingMode:{ideal:nextFacing},width:{ideal:width},height:{ideal:height},frameRate:{ideal:30,max:30}},audio,{
         signal:attempt.signal,
@@ -150,10 +150,10 @@ export default function MobileStudio({onRecording,onLibrary,onDesktop,suspended=
   async function shareLast(){if(!last)return;try{const blob=last.blob??await recordingBlob(last),file=new File([blob],last.filename,{type:blob.type});if(navigator.canShare?.({files:[file]}))await navigator.share({files:[file],title:last.code});else downloadBlob(blob,last.filename);}catch(error){if((error as Error).name!=='AbortError')setError('Chưa chia sẻ được video. Dùng Tải video.');}}
   const locked=recording||opening||saving;
   return <section className="mobile-studio" aria-label="Quay đơn bằng điện thoại">
-    <div className="mobile-top"><span className="mobile-tag"><i aria-hidden="true">◉</i> CamDongHang</span><button aria-label="Cài đặt quay điện thoại" disabled={locked} onClick={()=>setShowSettings(!showSettings)}>⚙</button><button disabled={locked} onClick={onLibrary}>Video</button></div>
+    <div className="mobile-top"><span className="mobile-tag"><i aria-hidden="true">◉</i> PackDiary</span><button aria-label="Cài đặt quay điện thoại" disabled={locked} onClick={()=>setShowSettings(!showSettings)}>⚙</button><button disabled={locked} onClick={onLibrary}>Video</button></div>
     <div className={`phone-camera ${recording?'is-recording':''}`}>
       <video ref={video} autoPlay muted playsInline aria-label="Camera quay đóng hàng"/>
-      {enabled&&<><div className="phone-stamp"><span>{time}</span><b>{recording?code:'CamDongHang'}</b></div><div className="phone-quality">{recording&&<i/>}{resolution}p · 30 FPS · {opening?'Đang bật microphone…':audioActive?'Mic bật':'Không thu âm'}</div><div className="phone-scan-frame" aria-hidden="true"><i/><i/><i/><i/></div><span className="phone-timer">{clock(elapsed)}</span></>}
+      {enabled&&<><div className="phone-stamp"><span>{time}</span><b>{recording?code:'PackDiary'}</b></div><div className="phone-quality">{recording&&<i/>}{resolution}p · 30 FPS · {opening?'Đang bật microphone…':audioActive?'Mic bật':'Không thu âm'}</div><div className="phone-scan-frame" aria-hidden="true"><i/><i/><i/><i/></div><span className="phone-timer">{clock(elapsed)}</span></>}
       {!enabled&&<div className="phone-welcome"><span className="phone-camera-symbol">◉</span><h1>Quay đơn bằng điện thoại</h1><p>Đặt máy cố định. Đưa QR hoặc mã vạch vào khung để tự bắt đầu quay.</p><button className="primary" disabled={opening} onClick={()=>void startCamera()}>{opening?openingStage:error?'Thử lại camera':'Bật camera sau'}</button>{opening&&<button onClick={cancelOpening}>Hủy mở camera</button>}{error&&<p className="phone-camera-help" role="alert">{error}</p>}<small>{opening?'Nếu có hộp hỏi quyền, chọn Cho phép Camera.':'Camera chỉ bật khi bạn cho phép.'}</small></div>}
     </div>
     <div className="phone-status" role="status"><i className={recording?'red':''}/>{recording?`Đang quay #${code}`:saving?'Đang lưu video…':opening?openingStage:status}</div>
