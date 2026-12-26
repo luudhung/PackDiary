@@ -1,12 +1,12 @@
 """
-CamĐóngHàng - Offline Server (No License Required)
+PackDiary - Offline Server (No License Required)
 =====================================================
-Standalone Python HTTP server that serves the CamĐóngHàng web UI
+Standalone Python HTTP server that serves the PackDiary web UI
 and provides all necessary API endpoints including Google Drive integration.
 
 Usage:
     python app.py
-    Double-click run_CamDongHang-win.bat (Windows) or run_CamDongHang-mac.command (macOS)
+    Double-click run_PackDiary-win.bat (Windows) or run_PackDiary-mac.command (macOS)
 
 Opens browser automatically at http://localhost:8080
 """
@@ -31,6 +31,8 @@ import re as _re
 import traceback
 import argparse
 import zipfile
+import tempfile
+import locale
 from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
@@ -38,7 +40,7 @@ from pathlib import Path
 # ============== COMMAND LINE ARGUMENTS ==============
 
 def parse_args():
-    parser = argparse.ArgumentParser(description='CamĐóngHàng - Offline Server')
+    parser = argparse.ArgumentParser(description='PackDiary - Offline Server')
     parser.add_argument('--port', type=int, default=8080,
                         help='Port to run the server on (default: 8080)')
     parser.add_argument('--no-bot', action='store_true',
@@ -47,6 +49,9 @@ def parse_args():
                         help='Do not automatically open the browser')
     parser.add_argument('--browser-path', default='',
                         help='Browser executable used to open the local camera page')
+    storage = parser.add_mutually_exclusive_group()
+    storage.add_argument('--choose-folder', action='store_true', help='Choose a new parent folder for recordings')
+    storage.add_argument('--videos-parent', type=Path, help='Create PackDiary Video under this folder')
     return parser.parse_args()
 
 _args = parse_args()
@@ -62,58 +67,91 @@ CONFIG_FILE = BASE_DIR / "camera_config.json"
 BOT_JS = BASE_DIR / "bot.js"
 PACKAGE_JSON = BASE_DIR / "package.json"
 
-# Load config
-def load_config():
-    try:
-        with open(CONFIG_FILE, "r", encoding="utf-8") as f:
-            config = json.load(f)
-        videos_dir = config.get("videos_dir", str(BASE_DIR / "Videos"))
-        # Make sure videos_dir is absolute
-        if not os.path.isabs(videos_dir):
-            videos_dir = str(BASE_DIR / videos_dir)
-        return {
-            "videos_dir": videos_dir,
-            "storage_mode": config.get("storage_mode", "offline"),
-            "retention_days": config.get("retention_days", 30),
-            "drive_api_key": config.get("drive_api_key", ""),
-            "drive_folder_id": config.get("drive_folder_id", ""),
-            "drive_auto_upload": config.get("drive_auto_upload", False),
-        }
-    except Exception:
-        return {
-            "videos_dir": str(BASE_DIR / "Videos"),
-            "storage_mode": "offline",
-            "retention_days": 30,
-            "drive_api_key": "",
-            "drive_folder_id": "",
-            "drive_auto_upload": False,
-        }
+_config_lock = threading.Lock()
 
 def save_config_file(config_data):
-    """Save config to camera_config.json"""
-    try:
-        # Load existing data
-        existing = {}
-        if CONFIG_FILE.exists():
-            with open(CONFIG_FILE, "r", encoding="utf-8") as f:
-                existing = json.load(f)
-        # Merge
-        existing.update(config_data)
-        with open(CONFIG_FILE, "w", encoding="utf-8") as f:
-            json.dump(existing, f, ensure_ascii=False, indent=4)
-        return True
-    except Exception as e:
-        print(f"[Config] Error saving: {e}")
-        return False
+    """Preserve other settings and atomically publish the updated file."""
+    with _config_lock:
+        temp = None
+        try:
+            existing = json.loads(CONFIG_FILE.read_text(encoding="utf-8")) if CONFIG_FILE.exists() else {}
+            existing.update(config_data)
+            with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=CONFIG_FILE.parent, delete=False) as f:
+                temp = Path(f.name)
+                json.dump(existing, f, ensure_ascii=False, indent=4)
+            os.replace(temp, CONFIG_FILE)
+            return True
+        except (OSError, ValueError) as error:
+            print(f"[Config] {error}")
+            return False
+        finally:
+            if temp:
+                temp.unlink(missing_ok=True)
 
-CONFIG = load_config()
-VIDEOS_DIR = Path(CONFIG["videos_dir"])
 
-# Ensure Videos directory exists
-VIDEOS_DIR.mkdir(parents=True, exist_ok=True)
+RECORDINGS_NAME = "PackDiary Video"
+VIDEOS_DIR = BASE_DIR / RECORDINGS_NAME
 
-print(f"[CamDongHang] Videos directory: {VIDEOS_DIR}")
-print(f"[CamDongHang] Public directory: {PUBLIC_DIR}")
+def choose_video_parent():
+    lang = (locale.getlocale()[0] or "en").lower()
+    prompt = "PackDiary · Select the parent folder for your videos"
+    for prefixes, label in [
+        (("vi",), "PackDiary · Chọn thư mục mẹ để lưu video"),
+        (("fr",), "PackDiary · Choisissez le dossier parent des vidéos"),
+        (("es", "spanish"), "PackDiary · Selecciona la carpeta principal de los vídeos"),
+    ]:
+        if lang.startswith(prefixes):
+            prompt = label
+    if os.name == "nt":
+        # The embedded Windows Python has no Tk. Use the native folder dialog.
+        command = """
+Add-Type -AssemblyName System.Windows.Forms
+[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+$dialog = New-Object System.Windows.Forms.FolderBrowserDialog
+$dialog.Description = $env:PACKDIARY_FOLDER_PROMPT
+$dialog.ShowNewFolderButton = $true
+try {
+    if ($dialog.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
+        [Console]::WriteLine($dialog.SelectedPath)
+    }
+} finally { $dialog.Dispose() }
+"""
+        result = subprocess.run(["powershell.exe", "-NoProfile", "-STA", "-Command", command],
+                                env={**os.environ, "PACKDIARY_FOLDER_PROMPT": prompt},
+                                capture_output=True, encoding="utf-8", check=True)
+        value = result.stdout.strip()
+    elif sys.platform == "darwin":
+        command = 'on run argv\ntry\nreturn POSIX path of (choose folder with prompt (item 1 of argv))\non error number -128\nreturn ""\nend try\nend run'
+        value = subprocess.run(["osascript", "-e", command, prompt], capture_output=True,
+                               encoding="utf-8", check=True).stdout.strip()
+    else:
+        value = input(prompt + ": ").strip()
+    return Path(value) if value else None
+
+
+def configure_storage(parent=None, choose_again=False):
+    global VIDEOS_DIR
+    saved = json.loads(CONFIG_FILE.read_text(encoding="utf-8")) if CONFIG_FILE.exists() else {}
+    if parent is None and not choose_again and saved.get("videos_dir"):
+        directory = (BASE_DIR / saved["videos_dir"]).resolve()
+    elif parent is None and not choose_again and (BASE_DIR / "Videos").is_dir() and any(
+            p.is_dir() and parse_folder_date(p.name) for p in (BASE_DIR / "Videos").iterdir()):
+        directory = BASE_DIR / "Videos"  # Existing installation with recordings but no explicit configuration.
+    else:
+        parent = parent if parent is not None else choose_video_parent()
+        if parent is None:
+            return False
+        parent = parent.expanduser().resolve(strict=True)
+        if not parent.is_dir():
+            raise ValueError("Select a folder")
+        directory = parent if parent.name.casefold() == RECORDINGS_NAME.casefold() else parent / RECORDINGS_NAME
+    directory.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryFile(dir=directory):
+        pass
+    if saved.get("videos_dir") != str(directory) and not save_config_file({"videos_dir": str(directory)}):
+        raise OSError("Could not save the recording folder in camera_config.json")
+    VIDEOS_DIR = directory
+    return True
 
 
 # ============== WHATSAPP BOT MANAGER ==============
@@ -761,7 +799,7 @@ class AIKeyManager:
             req = urllib.request.Request(url)
             req.add_header("Authorization", f"Bearer {key}")
             req.add_header("Content-Type", "application/json")
-            req.add_header("User-Agent", "CamDongHang/1.0")
+            req.add_header("User-Agent", "PackDiary/1.0")
 
             ctx = ssl.create_default_context()
             with urllib.request.urlopen(req, timeout=15, context=ctx) as resp:
@@ -819,7 +857,7 @@ class AIKeyManager:
                 req = urllib.request.Request(url, data=payload, method="POST")
                 req.add_header("Authorization", f"Bearer {key_str}")
                 req.add_header("Content-Type", "application/json")
-                req.add_header("User-Agent", "CamDongHang/1.0")
+                req.add_header("User-Agent", "PackDiary/1.0")
 
                 ctx = ssl.create_default_context()
                 with urllib.request.urlopen(req, timeout=30, context=ctx) as resp:
@@ -1030,12 +1068,21 @@ def parse_folder_date(folder_name):
 
 # ============== REQUEST HANDLER ==============
 
-class CamDongHangHandler(http.server.BaseHTTPRequestHandler):
-    """HTTP request handler for CamĐóngHàng"""
+class PackDiaryHandler(http.server.BaseHTTPRequestHandler):
+    """HTTP request handler for PackDiary"""
 
-    def log_message(self, format, *args):
-        """Custom log format"""
-        print(f"[{datetime.now().strftime('%H:%M:%S')}] {args[0]}")
+    def log_request(self, code="-", size="-"):
+        path = urllib.parse.urlsplit(self.path).path
+        print(f"[{datetime.now().strftime('%H:%M:%S')}] {self.command} {path} {code}")
+
+    def is_local_request(self):
+        host = self.headers.get("Host", "").lower()
+        port = self.server.server_port
+        hosts = {f"localhost:{port}", f"127.0.0.1:{port}"}
+        if port == 80:
+            hosts.update({"localhost", "127.0.0.1"})
+        origin = self.headers.get("Origin")
+        return host in hosts and (origin is None or origin == f"http://{host}")
 
     def send_json(self, data, status=200):
         """Send JSON response"""
@@ -1043,7 +1090,6 @@ class CamDongHangHandler(http.server.BaseHTTPRequestHandler):
         self.send_response(status)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", len(body))
-        self.send_header("Access-Control-Allow-Origin", "*")
         self.end_headers()
         self.wfile.write(body)
 
@@ -1069,6 +1115,9 @@ class CamDongHangHandler(http.server.BaseHTTPRequestHandler):
 
     def do_GET(self):
         """Handle GET requests"""
+        if not self.is_local_request():
+            self.send_error_json("PackDiary requires a local request", 403)
+            return
         parsed = urllib.parse.urlparse(self.path)
         path = parsed.path
 
@@ -1092,19 +1141,12 @@ class CamDongHangHandler(http.server.BaseHTTPRequestHandler):
             self.serve_file(PUBLIC_DIR / "index.html")
             return
 
-        # /public/* -> serve from public directory
-        if path.startswith("/public/"):
-            rel_path = path[len("/public/"):]
-            self.serve_file(PUBLIC_DIR / rel_path)
+        # Both /public/... and direct asset URLs resolve under the public root.
+        asset_name = path.removeprefix("/public/") if path.startswith("/public/") else path.lstrip("/")
+        asset = (PUBLIC_DIR / urllib.parse.unquote(asset_name)).resolve()
+        if asset.is_relative_to(PUBLIC_DIR) and asset.is_file():
+            self.serve_file(asset)
             return
-
-        # Files directly under public (script.js, styles.css, etc.)
-        if path.startswith("/"):
-            # Try public directory first
-            public_file = PUBLIC_DIR / path.lstrip("/")
-            if public_file.exists() and public_file.is_file():
-                self.serve_file(public_file)
-                return
 
         # /Videos/* -> serve recordings and their date-folder stats.json
         if path.startswith("/Videos/"):
@@ -1120,12 +1162,6 @@ class CamDongHangHandler(http.server.BaseHTTPRequestHandler):
                 self.serve_file(file_path)
                 return
             self.send_error(404, "File not found")
-            return
-
-        # /sounds/* -> serve from public/sounds
-        if path.startswith("/sounds/"):
-            rel_path = path[len("/sounds/"):]
-            self.serve_file(PUBLIC_DIR / "sounds" / rel_path)
             return
 
         # API GET endpoints
@@ -1146,6 +1182,9 @@ class CamDongHangHandler(http.server.BaseHTTPRequestHandler):
 
     def do_POST(self):
         """Handle POST requests"""
+        if not self.is_local_request():
+            self.send_error_json("PackDiary requires a local request", 403)
+            return
         parsed = urllib.parse.urlparse(self.path)
         path = parsed.path
 
@@ -1156,6 +1195,8 @@ class CamDongHangHandler(http.server.BaseHTTPRequestHandler):
 
         if path == "/api/check-duplicate":
             self.handle_check_duplicate()
+        elif path == "/api/recordings":
+            self.handle_recording_stream()
         elif path == "/upload-video":
             self.handle_upload_video()
         elif path == "/api/statistics":
@@ -1184,14 +1225,6 @@ class CamDongHangHandler(http.server.BaseHTTPRequestHandler):
             self.handle_settings_save()
         else:
             self.send_error_json("Unknown endpoint", 404)
-
-    def do_OPTIONS(self):
-        """Handle CORS preflight"""
-        self.send_response(200)
-        self.send_header("Access-Control-Allow-Origin", "*")
-        self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-        self.send_header("Access-Control-Allow-Headers", "Content-Type")
-        self.end_headers()
 
     # ---------- STATIC FILE SERVING ----------
 
@@ -1286,7 +1319,7 @@ class CamDongHangHandler(http.server.BaseHTTPRequestHandler):
             return
         self.send_response(200)
         self.send_header("Content-Type", "application/zip")
-        self.send_header("Content-Disposition", 'attachment; filename="CamDongHang-Videos.zip"')
+        self.send_header("Content-Disposition", 'attachment; filename="PackDiary-Videos.zip"')
         self.send_header("Cache-Control", "no-store")
         self.end_headers()
         try:
@@ -1326,6 +1359,79 @@ class CamDongHangHandler(http.server.BaseHTTPRequestHandler):
             self.send_json({"exists": False})
 
     # ---------- API: UPLOAD VIDEO ----------
+
+    def handle_recording_stream(self):
+        """Stream the recording to the destination drive and acknowledge a stable capture ID."""
+        staging = None
+        try:
+            params = dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(self.path).query))
+            capture_id = params["id"]
+            folder = params["folder"]
+            length = int(self.headers.get("Content-Length", 0))
+            camera = int(params["cameraId"])
+            duration = int(params["duration"])
+            mime = self.headers.get_content_type()
+            if (not _re.fullmatch(r"[a-f0-9-]{36}", capture_id)
+                    or not _re.fullmatch(r"[0-9]{2}-[0-9]{2}-[0-9]{4}", folder)
+                    or not parse_folder_date(folder) or length <= 0 or camera < 1 or duration < 0
+                    or mime not in {"video/mp4", "video/webm"} or not params["code"]):
+                raise ValueError("Invalid recording metadata")
+            directory = VIDEOS_DIR / folder
+            directory.mkdir(parents=True, exist_ok=True)
+            with tempfile.NamedTemporaryFile(dir=directory, prefix=".upload-", delete=False) as stream:
+                staging = Path(stream.name)
+                remaining = length
+                while remaining:
+                    block = self.rfile.read(min(remaining, 1024 * 1024))
+                    if not block:
+                        raise ValueError("Incomplete video")
+                    stream.write(block)
+                    remaining -= len(block)
+                stream.flush()
+                os.fsync(stream.fileno())
+
+            with recording_save_lock():
+                stats = load_stats(folder)
+                entry = next((v for v in stats["videos"] if v.get("captureId") == capture_id), None)
+                if entry is None:
+                    employee = params.get("employee", "")
+                    prefix = employee or f"Camera{camera}"
+                    kind = "return" if params.get("orderType") == "return" else "normal"
+                    stem = _re.sub(r'[<>:"/\\|?*\x00-\x1f]', '_', f"{prefix}_{params['code']}").strip(" .")
+                    stem = stem.encode("utf-8")[:160].decode("utf-8", "ignore") or "Camera"
+                    if kind == "return":
+                        stem += "_Return"
+                    if stem.split(".")[0].upper() in {"CON", "PRN", "AUX", "NUL", *(f"COM{i}" for i in range(10)), *(f"LPT{i}" for i in range(10))}:
+                        stem = "_" + stem
+                    extension = mime.split("/")[1]
+                    filename = f"{stem}.{extension}"
+                    reserved = {v["filename"].casefold() for v in stats["videos"]}
+                    suffix = 0
+                    while (directory / filename).exists() or filename.casefold() in reserved:
+                        filename = f"{stem}_{suffix:02d}.{extension}"
+                        suffix += 1
+                    entry = dict(filename=filename, code=params["code"], cameraId=camera,
+                                 duration=duration, size=length, timestamp=datetime.now().isoformat(),
+                                 orderType=kind, uploaded=False, relativePath=f"{folder}/{filename}",
+                                 captureId=capture_id)
+                    if employee:
+                        entry["employee"] = employee
+                    stats["videos"].append(entry)
+                    # Reserve the name first. A retry can finish an interrupted publish.
+                    save_stats(folder, stats)
+                if entry["size"] != length or entry["code"] != params["code"]:
+                    raise ValueError("Conflicting recording ID")
+                destination = directory / entry["filename"]
+                if not destination.exists():
+                    os.replace(staging, destination)
+            self.send_json({"success": True, "relativePath": entry["relativePath"], "filename": entry["filename"]})
+        except (KeyError, ValueError) as error:
+            self.send_error_json(str(error), 400)
+        except OSError as error:
+            self.send_error_json(str(error), 500)
+        finally:
+            if staging:
+                staging.unlink(missing_ok=True)
 
     def handle_upload_video(self):
         try:
@@ -1521,9 +1627,8 @@ class CamDongHangHandler(http.server.BaseHTTPRequestHandler):
             video_groups = []
 
             if VIDEOS_DIR.exists():
-                for folder in sorted(VIDEOS_DIR.iterdir(), reverse=True):
-                    if not folder.is_dir() or not parse_folder_date(folder.name):
-                        continue
+                folders = (folder for folder in VIDEOS_DIR.iterdir() if folder.is_dir() and parse_folder_date(folder.name))
+                for folder in sorted(folders, key=lambda folder: parse_folder_date(folder.name), reverse=True):
 
                     stats = load_stats(folder.name)
                     videos = []
@@ -1624,7 +1729,7 @@ class CamDongHangHandler(http.server.BaseHTTPRequestHandler):
                 with open(CONFIG_FILE, "r", encoding="utf-8") as f:
                     config = json.load(f)
                 settings = config.get("ui_settings", {})
-            self.send_json({"success": True, "settings": settings})
+            self.send_json({"success": True, "settings": settings, "videoFolder": str(VIDEOS_DIR)})
         except Exception as e:
             self.send_json({"success": True, "settings": {}})
 
@@ -1802,7 +1907,7 @@ class CamDongHangHandler(http.server.BaseHTTPRequestHandler):
             video_context = ai_manager.build_video_context()
 
             system_prompt = (
-                "Bạn là trợ lý AI của hệ thống CamĐóngHàng - phần mềm quay video đóng hàng. "
+                "Bạn là trợ lý AI của hệ thống PackDiary - phần mềm quay video đóng hàng. "
                 "Nhiệm vụ của bạn là trả lời các câu hỏi về các video đóng hàng "
                 "dựa trên dữ liệu bên dưới. Trả lời ngắn gọn, chính xác, bằng tiếng Việt.\n\n"
                 f"{video_context}"
@@ -1840,7 +1945,7 @@ def open_browser(port):
     """Open browser after a short delay"""
     time.sleep(1.5)
     url = f"http://localhost:{port}"
-    print(f"\n[CamDongHang] Opening browser: {url}")
+    print(f"\n[PackDiary] Opening browser: {url}")
     if _args.browser_path and Path(_args.browser_path).is_file():
         try:
             subprocess.Popen([_args.browser_path, "--new-window", url],
@@ -1852,9 +1957,15 @@ def open_browser(port):
 
 
 def main():
+    try:
+        if not configure_storage(_args.videos_parent, _args.choose_folder):
+            print("[PackDiary] Folder selection cancelled.")
+            return
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        sys.exit(f"[PackDiary] Storage setup failed: {error}")
     instance_label = "PRIMARY" if IS_PRIMARY else f"SECONDARY (port {PORT})"
     print("=" * 55)
-    print(f"  CamĐóngHàng - Offline Server [{instance_label}]")
+    print(f"  PackDiary - Offline Server [{instance_label}]")
     print("=" * 55)
     print()
     print(f"  Videos folder : {VIDEOS_DIR}")
@@ -1880,7 +1991,7 @@ def main():
 
     # Start server
     try:
-        server = ThreadedHTTPServer(("0.0.0.0", PORT), CamDongHangHandler)
+        server = ThreadedHTTPServer(("127.0.0.1", PORT), PackDiaryHandler)
         print(f"  [OK] Server started on http://localhost:{PORT}")
         print(f"  [OK] Press Ctrl+C to stop")
         print()
@@ -1907,12 +2018,12 @@ def main():
         server.serve_forever()
 
     except KeyboardInterrupt:
-        print("\n\n[CamDongHang] Server stopped by user.")
+        print("\n\n[PackDiary] Server stopped by user.")
         server.shutdown()
     except OSError as e:
         if "address already in use" in str(e).lower() or e.errno == 10048:
             print(f"\n[ERROR] Port {PORT} is already in use!")
-            print(f"  Another instance of CamĐóngHàng might be running on this port.")
+            print(f"  Another instance of PackDiary might be running on this port.")
             print(f"  Close it first or use a different --port")
         else:
             print(f"\n[ERROR] {e}")

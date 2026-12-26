@@ -21,3 +21,4 @@ package-lock.json
 *.pdf
 installer/*.download-*
 installer/*.download-*.zip
+PackDiary Video/

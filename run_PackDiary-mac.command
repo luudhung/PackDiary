@@ -1,5 +1,5 @@
 #!/bin/bash
-# macOS counterpart of run_CamDongHang-win.bat. No Node.js or system Python required.
+# macOS counterpart of run_PackDiary-win.bat. No Node.js or system Python required.
 set -euo pipefail
 cd "$(dirname "$0")"
 app_root="$(pwd -P)"
@@ -43,8 +43,12 @@ esac
 port=8080
 check_only=0
 no_browser=0
+choose_folder=0
+videos_parent=""
 while [ "$#" -gt 0 ]; do
     case "$1" in
+        --choose-folder) choose_folder=1; shift ;;
+        --videos-parent) videos_parent="${2:?Missing folder}"; shift 2 ;;
         --port|-Port)
             [ "$#" -ge 2 ] || { echo '[ERROR] Thieu so cong.'; exit 1; }
             port="$2"; shift 2 ;;
@@ -90,7 +94,7 @@ until mkdir "$lock_dir" 2>/dev/null; do
 done
 locked=1
 echo "$$" > "$lock_dir/pid"
-echo 'CamDongHang - Camera / QR / Barcode (khong WhatsApp)'
+echo 'PackDiary - Camera / QR / Barcode (khong WhatsApp)'
 if test_python "$python_path"; then
     echo '[OK] Python da san sang; khong can cai lai.'
 else
@@ -122,6 +126,8 @@ release_lock
 if [ "$check_only" -eq 1 ]; then echo '[OK] Kiem tra xong.'; exit 0; fi
 
 server_args=("$app_root/app.py" --port "$port" --no-bot)
+if [ "$choose_folder" -eq 1 ]; then server_args+=(--choose-folder); fi
+if [ -n "$videos_parent" ]; then server_args+=(--videos-parent "$videos_parent"); fi
 if [ "$no_browser" -eq 1 ]; then
     server_args+=(--no-browser)
 else

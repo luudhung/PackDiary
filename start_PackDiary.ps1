@@ -1,6 +1,8 @@
 param(
     [ValidateRange(1024, 65535)][int]$Port = 8080,
     [switch]$CheckOnly,
+    [switch]$ChooseFolder,
+    [string]$VideosParent,
     [switch]$NoBrowser
 )
 
@@ -52,7 +54,7 @@ function Find-AppBrowser {
 
 try {
     Write-Host ''
-    Write-Host '  CamDongHang - Camera / QR / Barcode (khong WhatsApp)'
+    Write-Host '  PackDiary - Camera / QR / Barcode (khong WhatsApp)'
     Write-Host "  Thu muc: $appRoot"
     if (-not [Environment]::Is64BitOperatingSystem -or [Environment]::OSVersion.Version.Major -lt 10) {
         throw 'Goi nay can Windows 10/11 64-bit (Intel/AMD).'
@@ -67,7 +69,7 @@ try {
     $sha = [Security.Cryptography.SHA256]::Create()
     try { $rootHash = [BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($appRoot.ToLowerInvariant()))).Replace('-', '').Substring(0, 24) }
     finally { $sha.Dispose() }
-    $mutex = New-Object Threading.Mutex($false, "Local\CamDongHangRuntime-$rootHash")
+    $mutex = New-Object Threading.Mutex($false, "Local\PackDiaryRuntime-$rootHash")
     $locked = $false
     try {
         try { $locked = $mutex.WaitOne(60000) }
@@ -120,10 +122,12 @@ try {
     }
     $listener = New-Object Net.Sockets.TcpListener([Net.IPAddress]::Loopback, $Port)
     try { $listener.Start() }
-    catch { throw "Cong $Port dang duoc dung. Mo http://localhost:$Port hoac dong cua so CamDongHang cu." }
+    catch { throw "Cong $Port dang duoc dung. Mo http://localhost:$Port hoac dong cua so PackDiary cu." }
     finally { $listener.Stop() }
 
     $serverArguments = @('-X', 'utf8', (Join-Path $appRoot 'app.py'), '--port', "$Port", '--no-bot')
+    if ($ChooseFolder) { $serverArguments += '--choose-folder' }
+    if ($VideosParent) { $serverArguments += @('--videos-parent', $VideosParent) }
     if ($NoBrowser) { $serverArguments += '--no-browser' }
     else {
         $browserPath = Find-AppBrowser

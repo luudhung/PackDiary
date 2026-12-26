@@ -1,11 +1,11 @@
 {
-    "name": "CamĐóngHàng",
-    "short_name": "CamDongHang",
-    "description": "CamĐóngHàng - Quay video đóng hàng tự động",
+    "name": "PackDiary",
+    "short_name": "PackDiary",
+    "description": "PackDiary - Quay video đóng hàng tự động",
     "start_url": "/",
     "display": "standalone",
-    "background_color": "#0a0a0f",
-    "theme_color": "#0a0a0f",
+    "background_color": "#112d4e",
+    "theme_color": "#112d4e",
     "icons": [
         {
             "src": "/public/icon-192.png",

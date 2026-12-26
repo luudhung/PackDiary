@@ -36,11 +36,10 @@ let scannerBusy = false;
 let scanIdCounter = 0;
 let scannerRestarts = 0;
 let scannerStartupTimeout = null;
-let scannerStatus = { state: 'loading', message: 'Đang bật đọc QR / mã vạch…' };
+let scannerStatus = { state: 'loading', message: t("Đang bật đọc QR / mã vạch…") };
 const pendingScans = new Map();
 const scanCanvasCache = new WeakMap();
 const scanPasses = new WeakMap();
-const scanMisses = new WeakMap();
 const scanConfirmations = new WeakMap();
 const scannerWaiters = [];
 
@@ -60,7 +59,7 @@ function setScannerStatus(state, message) {
         node.textContent = message;
         node.dataset.state = state;
     });
-    if (state === 'error') showError(`${message} Bấm Refresh để thử lại bộ đọc mã.`);
+    if (state === 'error') showError(`${message} ${t("Bấm Refresh để thử lại bộ đọc mã.")}`);
 }
 
 function initScannerWorker() {
@@ -71,27 +70,27 @@ function initScannerWorker() {
     clearScannerWaiters();
     for (const finish of pendingScans.values()) finish(null);
     pendingScans.clear();
-    setScannerStatus('loading', 'Đang bật đọc QR / mã vạch…');
+    setScannerStatus('loading', t("Đang bật đọc QR / mã vạch…"));
     let worker;
     try { worker = new Worker('scanner-worker.js'); }
-    catch (error) { scannerWorker = null; setScannerStatus('error', `Không bật được bộ đọc mã: ${error.message}`); return; }
+    catch (error) { scannerWorker = null; setScannerStatus('error', `${t("Không bật được bộ đọc mã:")} ${error.message}`); return; }
     scannerWorker = worker;
     scannerStartupTimeout = setTimeout(() => {
         if (scannerWorker !== worker || workerReady) return;
         worker.terminate();
-        setScannerStatus('error', 'Bộ đọc mã chưa tải xong. Kiểm tra kết nối mạng.');
+        setScannerStatus('error', t("Bộ đọc mã chưa tải xong. Kiểm tra kết nối mạng."));
     }, 15000);
     worker.addEventListener('message', ({ data }) => {
         if (scannerWorker !== worker) return;
         if (data.type === 'ready') {
             clearTimeout(scannerStartupTimeout);
             workerReady = true;
-            setScannerStatus('ready', 'QR / mã vạch sẵn sàng');
+            setScannerStatus('ready', t("QR / mã vạch sẵn sàng"));
             console.log('[Scanner] Ready (local WASM)');
         } else if (data.type === 'result' || data.type === 'error') {
             if (data.type === 'error' && data.scanId === undefined) {
                 clearTimeout(scannerStartupTimeout);
-                setScannerStatus('error', data.error || 'Không tải được bộ đọc mã.');
+                setScannerStatus('error', data.error || t("Không tải được bộ đọc mã."));
             }
             const finish = pendingScans.get(data.scanId);
             if (finish) finish(data.code ? data : null);
@@ -101,7 +100,7 @@ function initScannerWorker() {
     worker.addEventListener('error', (error) => {
         console.error('[Scanner] Worker failed:', error.message);
         clearTimeout(scannerStartupTimeout);
-        setScannerStatus('error', `Bộ đọc mã gặp lỗi: ${error.message}`);
+        setScannerStatus('error', `${t("Bộ đọc mã gặp lỗi:")} ${error.message}`);
         workerReady = false;
         scannerBusy = false;
         clearScannerWaiters();
@@ -140,10 +139,11 @@ async function scanCode(video) {
         const cropH = center ? Math.floor(srcH * 0.6) : srcH;
         const cropX = Math.floor((srcW - cropW) / 2);
         const cropY = Math.floor((srcH - cropH) / 2);
-        const thorough = pass % 3 === 2 || (scanMisses.get(video) || 0) >= 2;
+        const thorough = pass % 3 === 2;
         // Small/dense shipping QR codes need more pixels than a 960px full frame.
         // Escalate only after misses; keep transfer/capture bounded on 4K cameras.
-        const scale = Math.min(1, (center ? 1920 : thorough ? 2560 : 1440) / cropW);
+        const limit = thorough ? 2160 : 1440;
+        const scale = Math.min(thorough && cropW < 1000 ? 2 : 1, limit / Math.max(cropW, cropH));
         const width = Math.max(1, Math.round(cropW * scale));
         const height = Math.max(1, Math.round(cropH * scale));
         let imageData;
@@ -175,13 +175,13 @@ async function scanCode(video) {
                     workerReady = false;
                     clearScannerWaiters();
                     if (scannerRestarts++ < 3) initScannerWorker();
-                    else setScannerStatus('error', 'Bộ đọc mã phản hồi quá chậm.');
+                    else setScannerStatus('error', t("Bộ đọc mã phản hồi quá chậm."));
                 }
             }, 2500);
             pendingScans.set(scanId, finish);
             try {
                 worker.postMessage({ type: 'scan', data: {
-                    scanId, bitmap, imageData, width, height, thorough
+                    scanId, bitmap, imageData, width, height, thorough, fixedThreshold: pass % 6 === 5
                 } }, bitmap ? [bitmap] : [imageData.data.buffer]);
                 bitmap = null; // Ownership transferred to worker.
             } catch (error) {
@@ -197,7 +197,6 @@ async function scanCode(video) {
             scanConfirmations.set(video, { code, time: now, count });
             if (count < 2) code = null;
         } else if (code) scanConfirmations.delete(video);
-        scanMisses.set(video, code ? 0 : (scanMisses.get(video) || 0) + 1);
         return code;
     } catch (error) {
         console.warn('[Scanner] Frame capture failed:', error);
@@ -216,41 +215,12 @@ function getScanDelay(state, elapsed, frequency) {
     const recording = state.isRecording || (state.masterDeviceId && cameraStates.get(state.masterDeviceId)?.isRecording);
     const target = recording ? Math.max(frequency, 400) : frequency;
     // Reserve CPU time for encoding even when a difficult decode exceeds the interval.
-    return Math.max(40, target - elapsed);
+    return Math.max(recording ? 100 : 50, Math.min(elapsed / 2, target), target - elapsed);
 }
 
 
-function preloadAudio(filename) {
-    if (!audioCache.has(filename)) {
-        const audio = new Audio(`sounds/${filename}`);
-        audio.preload = 'auto';
-        audio.load();
-        audioCache.set(filename, audio);
-    }
-    return audioCache.get(filename);
-}
-
-function initializeSounds() {
-    for (let i = 1; i <= 10; i++) {
-        preloadAudio(`${i}start.wav`);
-        preloadAudio(`${i}stop.wav`);
-    }
-    for (let i = 1; i <= 10; i++) {
-        const code = `SNV-${String(i).padStart(3, '0')}`;
-        preloadAudio(`${code}_select.wav`);
-        preloadAudio(`${code}_start.wav`);
-        preloadAudio(`${code}_stop.wav`);
-        preloadAudio(`${code}_duplicate.wav`);
-    }
-    preloadAudio('leaveit.wav');
-    preloadAudio('duplicate.wav');
-}
-
-// The web bridge loads this script after async account/settings setup. At that
-// point window.load has already fired, so a load-only listener never runs.
-// The DOM is present here in both the normal and dynamically injected entry.
+// Run immediately when the script is loaded, including on a restored page.
 initScannerWorker();
-setTimeout(initializeSounds, 500);
 
 class CameraState {
     constructor(deviceId, cameraIndex) {
@@ -301,8 +271,8 @@ async function getCameras() {
         return filterCameraDevices(devices);
     } catch (err) {
         console.error("Error enumerating devices:", err);
-        showError("Could not access cameras. Please check permissions.");
-        return [];
+        showError(err.name === "NotFoundError" ? t("Chưa kết nối camera. Cắm camera rồi bấm Làm mới.") : t("Cho phép truy cập camera rồi bấm Làm mới."));
+        return null;
     }
 }
 
@@ -374,13 +344,16 @@ function getEffectiveExtraRecording(isPipMode) {
 }
 
 function playSound(soundFile) {
-    const audio = preloadAudio(soundFile);
-    const audioClone = audio.cloneNode();
-    audioClone.volume = 1.0;
-    const playPromise = audioClone.play();
-    if (playPromise !== undefined) {
-        playPromise.catch(() => { });
+    // Load the sound on demand so startup is free for the camera and WASM.
+    const employee = /^SNV-(\d+)_/, camera = /^(\d+)(start|stop)\.wav$/;
+    if (Number(soundFile.match(employee)?.[1]) > 8) {
+        soundFile = soundFile.endsWith('_duplicate.wav') ? 'duplicate.wav' : 'warning.wav';
     }
+    if (Number(soundFile.match(camera)?.[1]) > 7) soundFile = 'warning.wav';
+    if (!audioCache.has(soundFile)) audioCache.set(soundFile, new Audio('sounds/' + soundFile));
+    const audio = audioCache.get(soundFile);
+    audio.currentTime = 0;
+    audio.play()?.catch(() => {});
 }
 
 // Hàm kiểm tra xem chuỗi có phải là URL không
@@ -409,6 +382,7 @@ async function checkDuplicateCode(code, orderType) {
                 'Content-Type': 'application/json'
             },
             // Gửi cả code và orderType lên server
+            signal: AbortSignal.timeout(1500),
             body: JSON.stringify({
                 code: code,
                 orderType: orderType
@@ -434,65 +408,6 @@ async function checkDuplicateCode(code, orderType) {
 }
 
 // Hàm tìm filename tiếp theo chưa bị trùng
-async function findNextAvailableFilename(baseFilename, extension = 'mp4') {
-    const today = new Date();
-    const folderName = `${String(today.getDate()).padStart(2, '0')}-${String(today.getMonth() + 1).padStart(2, '0')}-${today.getFullYear()}`;
-
-    try {
-        // Thử fetch stats.json, nếu fail thì thử lại 1 lần sau 100ms
-        let response;
-        try {
-            response = await fetch(`/Videos/${folderName}/stats.json`);
-        } catch (e) {
-            await new Promise(r => setTimeout(r, 200)); // Wait 200ms
-            response = await fetch(`/Videos/${folderName}/stats.json`);
-        }
-
-        let existingFiles = [];
-
-        if (response.ok) {
-            const stats = await response.json();
-            existingFiles = stats.videos.map(v => v.filename);
-        }
-
-        // [FIX QUAN TRỌNG] 1. Kiểm tra tên gốc trước (Không có hậu tố _00)
-        let filename = `${baseFilename}.${extension}`;
-        if (!existingFiles.includes(filename)) {
-            // Nếu tên gốc chưa có -> Dùng luôn tên này
-            return filename;
-        }
-
-        // [FIX QUAN TRỌNG] 2. Nếu tên gốc đã có -> Mới bắt đầu tìm suffix _00, _01...
-        let suffix = 0;
-
-        while (true) {
-            const suffixStr = String(suffix).padStart(2, '0');
-            filename = `${baseFilename}_${suffixStr}.${extension}`;
-
-            // Kiểm tra xem file đã tồn tại chưa
-            if (!existingFiles.includes(filename)) {
-                return filename; // Trả về ngay khi tìm thấy
-            }
-
-            suffix++;
-
-            // Giới hạn tối đa 99 file trùng
-            if (suffix > 99) {
-                console.warn('[Save] Too many duplicate files, using random suffix');
-                const randomSuffix = Math.floor(Math.random() * 10000).toString().padStart(4, '0');
-                return `${baseFilename}_${randomSuffix}.${extension}`;
-            }
-        }
-
-    } catch (error) {
-        console.error('[Save] Error finding next filename:', error);
-        // Fallback: dùng timestamp
-        const timestamp = Date.now();
-        return `${baseFilename}_${timestamp}.${extension}`;
-    }
-}
-
-// [THAY THẾ TOÀN BỘ HÀM startRecording BẰNG ĐOẠN NÀY]
 async function startRecording(state, mainVideoElement, pipVideoElement = null) {
     if (cameraStates.get(state.deviceId) !== state) return;
     if (state.masterDeviceId) return;
@@ -551,23 +466,24 @@ async function startRecording(state, mainVideoElement, pipVideoElement = null) {
                 state.recordedChunks = [];
             }
             try { await saveRecordingWithData(snapshot, chunks, snapshot.currentCode); }
-            finally { chunks.length = 0; }
+            finally { chunks.length = 0; state.awaitingEncoder--; }
         };
         recorder.onerror = ({ error }) => {
             console.error('[Recording] Encoder error:', error);
             if (state.mediaRecorder === recorder) state.isRecording = false;
             if (recorder.state !== 'inactive') recorder.stop();
             else cleanup();
-            showError('Lỗi ghi video: ' + (error?.message || 'bộ mã hóa không hoạt động'));
+            showError(`${t("Lỗi ghi video:")} ` + (error?.message || t("bộ mã hóa không hoạt động")));
         };
         recorder.start(1000);
+        state.awaitingEncoder = (state.awaitingEncoder || 0) + 1;
         console.log('[Recording] Started:', recorder.mimeType, width, mainVideoElement.videoHeight,
             mainVideoElement.srcObject.getVideoTracks()[0].getSettings());
     } catch (error) {
         cleanup();
         state.isRecording = false;
         console.error('[Recording] Could not start:', error);
-        showError('Không bắt đầu được video: ' + error.message);
+        showError(`${t("Không bắt đầu được video:")} ` + error.message);
     } finally { state.isStartingRecording = false; }
 }
 
@@ -575,7 +491,7 @@ async function startRecording(state, mainVideoElement, pipVideoElement = null) {
 async function waitForVideoFrame(video, state) {
     const deadline = performance.now() + 5000;
     while (video.readyState < 2 || !video.videoWidth) {
-        if (!state.isRecording || performance.now() > deadline) throw new Error('Camera chưa có hình để ghi');
+        if (!state.isRecording || performance.now() > deadline) throw new Error(t("Camera chưa có hình để ghi"));
         await new Promise(resolve => setTimeout(resolve, 50));
     }
 }
@@ -604,7 +520,8 @@ async function createRenderedRecordingStream(mainVideo, pipVideo, state) {
     const overlay = document.createElement('canvas');
     overlay.width = canvas.width; overlay.height = 60;
     const overlayCtx = overlay.getContext('2d');
-    let overlayKey = '';
+    const pipFraction = Math.max(10, Math.min(100, parseInt(localStorage.getItem('pipScale')) || 35)) / 100;
+    let overlaySecond = -1;
     let running = true, callbackId = null, timerId = null;
     let nextFrame = 0, lastMediaTime = -1;
     let sampleStart = performance.now(), drawn = 0;
@@ -620,8 +537,7 @@ async function createRenderedRecordingStream(mainVideo, pipVideo, state) {
         lastMediaTime = mediaTime;
         ctx.drawImage(mainVideo, 0, 0, canvas.width, canvas.height);
         if (pipVideo && pipVideo.readyState >= 2) {
-            const scale = Math.max(10, Math.min(100, parseInt(localStorage.getItem('pipScale')) || 35));
-            const h = canvas.height * scale / 100, w = h * 9 / 16, x = canvas.width - w;
+            const h = canvas.height * pipFraction, w = h * 9 / 16, x = canvas.width - w;
             ctx.save();
             ctx.translate(x + w / 2, h / 2);
             ctx.rotate(Math.PI / 2);
@@ -632,9 +548,8 @@ async function createRenderedRecordingStream(mainVideo, pipVideo, state) {
         }
         // Text rasterization and measurement once per second, rather than every frame.
         const second = Math.floor(Date.now() / 1000);
-        const key = `${second}|${state.currentCode}|${localStorage.getItem('timeOffset')}`;
-        if (key !== overlayKey) {
-            overlayKey = key;
+        if (second !== overlaySecond) {
+            overlaySecond = second;
             overlayCtx.clearRect(0, 0, overlay.width, overlay.height);
             overlayCtx.font = 'bold 24px Arial';
             overlayCtx.fillStyle = 'rgba(0, 0, 0, 0.7)';
@@ -737,71 +652,18 @@ function stopRecording(state, extraTime = 0) {
 }
 
 async function saveRecordingWithData(state, chunks, code) {
-    if (chunks.length === 0) {
-        console.error('No chunks to save');
+    if (!chunks.length) {
+        showError(t('Bộ ghi không tạo được dữ liệu video.'));
         return;
     }
-
     const blob = new Blob(chunks, { type: state.mediaRecorder.mimeType });
-    const recordingDuration = state.recordingStartTime
-        ? Math.floor(((state.recordingEndTime || Date.now()) - state.recordingStartTime) / 1000)
-        : 0;
-
-    console.log('Recording duration:', recordingDuration, 'seconds');
-
-    // ========== TẠO FILENAME ==========
-    let baseFilename;
-    if (state.selectedEmployee) {
-        baseFilename = `${state.selectedEmployee}_${code}`;
-    } else {
-        baseFilename = `Camera${state.cameraIndex + 1}_${code}`;
-    }
-
-    if (state.orderType === 'return') {
-        baseFilename += '_Return';
-    }
-
-    const extension = blob.type.includes('mp4') ? 'mp4' : 'webm';
-    let filename = await findNextAvailableFilename(baseFilename, extension);
-    const formData = new FormData();
-    formData.append('video', blob, filename);
-    formData.append('cameraId', state.cameraIndex + 1);
-    formData.append('code', code);
-    formData.append('duration', recordingDuration);
-    formData.append('orderType', state.orderType);
-
-    // [THÊM DÒNG NÀY QUAN TRỌNG] Gửi tên nhân viên chuẩn lên server
-    if (state.selectedEmployee) {
-        formData.append('employee', state.selectedEmployee);
-    }
-
-    try {
-        const response = await fetch('/upload-video', {
-            method: 'POST',
-            body: formData
-        });
-        if (!response.ok) throw new Error(await response.text());
-        console.log('Video saved successfully:', filename);
-    } catch (err) {
-        console.error('Error uploading video:', err);
-        // Keep the Blob reachable through a download link if the server/disk fails.
-        let recovery = document.getElementById('recording-recovery');
-        if (!recovery) {
-            recovery = document.createElement('div');
-            recovery.id = 'recording-recovery';
-            recovery.style.cssText = 'padding:12px;color:#fff;background:#7f1d1d;border-radius:12px;margin:12px;';
-            cameraGrid.before(recovery);
-        }
-        const item = document.createElement('div');
-        item.append(document.createTextNode('Chưa lưu được video. Tải bản dự phòng trước khi đóng trang: '));
-        const link = document.createElement('a');
-        link.href = URL.createObjectURL(blob);
-        link.download = filename;
-        link.textContent = filename;
-        link.style.color = '#fff';
-        item.append(link);
-        recovery.append(item);
-    }
+    const ended = new Date(state.recordingEndTime || Date.now());
+    const folder = [String(ended.getDate()).padStart(2, '0'), String(ended.getMonth() + 1).padStart(2, '0'), ended.getFullYear()].join('-');
+    await recordingStore.save({
+        id: crypto.randomUUID(), folder, cameraId: state.cameraIndex + 1,
+        code, employee: state.selectedEmployee || '', orderType: state.orderType || 'normal',
+        duration: Math.max(0, Math.floor((ended - state.recordingStartTime) / 1000)), blob
+    });
 }
 
 async function handlePipCodeDetection(mainState, code, mainVideo, pipVideo) {
@@ -1385,7 +1247,7 @@ function swapCameraPositions(firstId, secondId) {
     const first = cameraStates.get(firstId), second = cameraStates.get(secondId);
     if (!first || !second || first === second || first.masterDeviceId || second.masterDeviceId) return false;
     if (cameraLayoutBusy([first, second])) {
-        showError('Dừng quay hai camera liên quan trước khi đổi vị trí.');
+        showError(t("Dừng quay hai camera liên quan trước khi đổi vị trí."));
         return false;
     }
     const order = [...cameraGrid.querySelectorAll('.camera-container')].map(card => card.dataset.deviceId);
@@ -1430,18 +1292,18 @@ function setCameraPip(mainId, auxiliaryId) {
     if (main.pipDeviceId === (auxiliaryId || null)) return true;
     const involved = [main, main.pipState, auxiliary, auxiliary?.pipState, previousOwner];
     if (cameraLayoutBusy(involved)) {
-        showError('Dừng quay các camera liên quan trước khi ghép hoặc tách cam phụ.');
+        showError(t("Dừng quay các camera liên quan trước khi ghép hoặc tách cam phụ."));
         return false;
     }
     let clone = null;
     if (auxiliary) {
         const stream = cameraContainer(auxiliaryId)?.querySelector('.camera-video')?.srcObject;
         if (!stream?.getVideoTracks().some(track => track.readyState === 'live')) {
-            showError('Camera phụ chưa có hình. Đợi camera kết nối rồi kéo lại.');
+            showError(t("Camera phụ chưa có hình. Đợi camera kết nối rồi kéo lại."));
             return false;
         }
         try { clone = stream.clone(); }
-        catch { showError('Chưa ghép được camera phụ. Thử lại sau.'); return false; }
+        catch { showError(t("Chưa ghép được camera phụ. Thử lại sau.")); return false; }
     }
     stopScanning(main);
     releaseCameraPip(main);
@@ -1478,10 +1340,10 @@ function setCameraPip(mainId, auxiliaryId) {
 }
 
 function resetCameraLayout() {
-    if (!cameraStates.size) { showError('Chưa có camera để Reset.'); return false; }
-    if (cameraInitPromise) { showError('Đang nhận camera, đợi có hình rồi Reset.'); return false; }
+    if (!cameraStates.size) { showError(t("Chưa có camera để Reset.")); return false; }
+    if (cameraInitPromise) { showError(t("Đang nhận camera, đợi có hình rồi Reset.")); return false; }
     if (cameraLayoutBusy([...cameraStates.values()])) {
-        showError('Dừng quay trước khi Reset bố cục camera. Video đang quay được giữ nguyên.');
+        showError(t("Dừng quay trước khi Reset bố cục camera. Video đang quay được giữ nguyên."));
         return false;
     }
     cancelCameraDrag();
@@ -1529,7 +1391,7 @@ function createCameraDragPreview(drag) {
     const title = document.createElement('div');
     title.textContent = `Camera ${cameraStates.get(drag.sourceId).cameraIndex + 1}`;
     const action = document.createElement('small');
-    action.textContent = drag.mode === 'move' ? 'Đang đổi vị trí · giữ cặp chính–phụ' : 'Đang kéo làm cam phụ';
+    action.textContent = drag.mode === 'move' ? t("Đang đổi vị trí · giữ cặp chính–phụ") : t("Đang kéo làm cam phụ");
     preview.append(canvas, title, action);
     document.body.appendChild(preview);
     drag.preview = preview;
@@ -1585,8 +1447,8 @@ function enableCameraDragging(wrapper, deviceId) {
             const hint = document.createElement('div');
             hint.className = 'camera-drag-hint';
             hint.textContent = drag.mode === 'move'
-                ? 'Thả lên ô camera khác để đổi vị trí · Giữ nguyên cặp chính–phụ · Esc để hủy'
-                : `Kéo Camera ${cameraStates.get(drag.sourceId).cameraIndex + 1} vào cam chính · Esc để hủy`;
+                ? t("Thả lên ô camera khác để đổi vị trí · Giữ nguyên cặp chính–phụ · Esc để hủy")
+                : `${t("Kéo Camera")} ${cameraStates.get(drag.sourceId).cameraIndex + 1} ${t("vào cam chính · Esc để hủy")}`;
             document.body.appendChild(hint);
             createCameraDragPreview(drag);
         }
@@ -1594,8 +1456,8 @@ function enableCameraDragging(wrapper, deviceId) {
         cameraGrid.querySelectorAll('.camera-drop-target').forEach(node => node.classList.remove('camera-drop-target'));
         const target = cameraDropTarget(event.clientX, event.clientY, drag.sourceId);
         if (target) {
-            target.dataset.dropHint = drag.mode === 'move' ? 'Thả để đổi vị trí hai ô camera'
-                : `Thả để ghép Camera ${cameraStates.get(drag.sourceId).cameraIndex + 1} làm cam phụ`;
+            target.dataset.dropHint = drag.mode === 'move' ? t("Thả để đổi vị trí hai ô camera")
+                : `${t("Thả để ghép Camera")} ${cameraStates.get(drag.sourceId).cameraIndex + 1} ${t("làm cam phụ")}`;
             target.classList.add('camera-drop-target');
         }
         event.preventDefault();
@@ -1673,10 +1535,11 @@ async function initCameras() {
     cameraStates.clear();
 
     const cameras = await getCameras();
+    if (!cameras) return;
     statusMessage.style.display = 'none';
 
     if (cameras.length === 0) {
-        showError("No cameras found.");
+        showError(t("Chưa kết nối camera. Cắm camera rồi bấm Làm mới."));
         return;
     }
 
@@ -1697,9 +1560,9 @@ async function initCameras() {
         const label = document.createElement('div');
         label.className = 'camera-label';
         label.textContent = `Camera ${index + 1}`;
-        label.title = 'Kéo nhãn này để đổi vị trí ô camera; kéo trên phần hình để ghép cam phụ';
+        label.title = t("Kéo nhãn này để đổi vị trí ô camera; kéo trên phần hình để ghép cam phụ");
         label.setAttribute('role', 'button');
-        label.setAttribute('aria-label', `Di chuyển Camera ${index + 1}`);
+        label.setAttribute('aria-label', `${t("Di chuyển Camera")} ${index + 1}`);
         label.tabIndex = 0;
         label.addEventListener('keydown', event => {
             if (!['ArrowLeft', 'ArrowRight'].includes(event.key)) return;
@@ -1730,7 +1593,7 @@ async function initCameras() {
         // --- [THÊM MỚI] TẠO NÚT DỪNG ---
         const stopBtn = document.createElement('button');
         stopBtn.className = 'stop-recording-btn';
-        stopBtn.innerHTML = '⏹ Dừng'; // Biểu tượng vuông và chữ Dừng
+        stopBtn.innerHTML = t("⏹ Dừng"); // Biểu tượng vuông và chữ Dừng
 
         // Sự kiện khi bấm nút Dừng
         stopBtn.addEventListener('click', (e) => {
@@ -1756,15 +1619,16 @@ async function initCameras() {
         // --- [MỚI] NÚT BẮT ĐẦU ---
         const startBtn = document.createElement('button');
         startBtn.className = 'start-recording-btn';
-        startBtn.textContent = '⌨ Nhập mã';
-        startBtn.title = 'Nhập mã vận đơn để quay khi QR hoặc mã vạch bị mờ';
+        startBtn.textContent = t("⌨ Nhập mã");
+        startBtn.title = t("Nhập mã vận đơn để quay khi QR hoặc mã vạch bị mờ");
 
         // --- [MỚI] INPUT NHẬP MÃ ---
         const manualInput = document.createElement('input');
         manualInput.className = 'manual-code-input';
         manualInput.type = 'text';
-        manualInput.placeholder = 'Nhập mã & Enter...';
-        manualInput.setAttribute('aria-label', `Nhập mã vận đơn cho Camera ${index + 1}`);
+        manualInput.maxLength = 120;
+        manualInput.placeholder = t("Nhập mã & Enter...");
+        manualInput.setAttribute('aria-label', `${t("Nhập mã vận đơn cho Camera")} ${index + 1}`);
 
         // 1. Sự kiện khi bấm nút Bắt đầu
         startBtn.addEventListener('click', (e) => {
@@ -1819,13 +1683,13 @@ async function initCameras() {
         // [THÊM MỚI] Tạo thẻ hiển thị Tracking Code
         const trackingDisplay = document.createElement('div');
         trackingDisplay.className = 'tracking-display';
-        trackingDisplay.innerHTML = 'Tracking: ...';
+        trackingDisplay.textContent = t('Mã vận đơn') + ' · …';
         trackingDisplay.style.display = 'none';
 
         // Thêm duplicate warning indicator
         const duplicateWarning = document.createElement('div');
         duplicateWarning.className = 'duplicate-warning';
-        duplicateWarning.innerHTML = '⚠️ TRÙNG ĐƠN';
+        duplicateWarning.innerHTML = t("⚠️ TRÙNG ĐƠN");
         duplicateWarning.style.display = 'none';
 
         const resolutionSelect = document.createElement('select');
@@ -1874,7 +1738,7 @@ async function initCameras() {
 
         const defaultEmployeeOption = document.createElement('option');
         defaultEmployeeOption.value = "";
-        defaultEmployeeOption.text = "Chọn nhân viên";
+        defaultEmployeeOption.text = t("Chọn nhân viên");
         employeeSelect.appendChild(defaultEmployeeOption);
 
         const employeeList = getEmployees();
@@ -1905,12 +1769,12 @@ async function initCameras() {
 
         const optNormal = document.createElement('option');
         optNormal.value = 'normal';
-        optNormal.text = 'Hàng gửi';
+        optNormal.text = t("Hàng gửi");
         orderTypeSelect.appendChild(optNormal);
 
         const optReturn = document.createElement('option');
         optReturn.value = 'return';
-        optReturn.text = 'Hàng hoàn';
+        optReturn.text = t("Hàng hoàn");
         orderTypeSelect.appendChild(optReturn);
 
         // Sự kiện thay đổi loại đơn
@@ -1931,7 +1795,7 @@ async function initCameras() {
 
         const defaultOption = document.createElement('option');
         defaultOption.value = "";
-        defaultOption.text = "Chọn cam phụ";
+        defaultOption.text = t("Chọn cam phụ");
         pipSelect.appendChild(defaultOption);
 
         cameras.forEach((otherCam, otherIndex) => {
@@ -1959,7 +1823,7 @@ async function initCameras() {
         pipOverlay.appendChild(pipVideo);
         pipOverlay.appendChild(pipLabel);
 
-        pipSelect.setAttribute('aria-label', `Cam phụ cho Camera ${index + 1}`);
+        pipSelect.setAttribute('aria-label', `${t("Cam phụ cho Camera")} ${index + 1}`);
         pipSelect.addEventListener('change', event => {
             if (!setCameraPip(camera.deviceId, event.target.value)) {
                 pipSelect.value = state.pipDeviceId || '';
@@ -1974,13 +1838,12 @@ async function initCameras() {
         videoWrapper.appendChild(duplicateWarning);
         videoWrapper.appendChild(trackingDisplay);
         videoWrapper.appendChild(label);
-        videoWrapper.appendChild(scannerBadge);
-        videoWrapper.appendChild(resolutionSelect);
-        videoWrapper.appendChild(employeeSelect);
-        videoWrapper.appendChild(orderTypeSelect);
-        videoWrapper.appendChild(pipSelect);
+        scannerBadge.classList.add("reader-badge");
+        const controls = document.createElement('div');
+        controls.className = 'camera-controls';
+        controls.append(scannerBadge, resolutionSelect, employeeSelect, orderTypeSelect, pipSelect);
         videoWrapper.appendChild(pipOverlay);
-        container.appendChild(videoWrapper);
+        container.append(videoWrapper, controls);
         cameraGrid.appendChild(container);
 
         const savedPipId = getCameraSetting(camera.deviceId, 'pipDeviceId');
@@ -2001,10 +1864,10 @@ async function initCameras() {
 
         state.uiInterval = setInterval(() => {
             const perf = state.recordingPerformance;
-            const cameraLabel = `Camera ${index + 1}` + (state.isRecording && perf ? ` · Vẽ ${perf.renderFps} FPS` : '');
+            const cameraLabel = `Camera ${index + 1}` + (state.isRecording && perf ? ` ${t("· Vẽ")} ${perf.renderFps} FPS` : '');
             if (label.textContent !== cameraLabel) label.textContent = cameraLabel;
-            label.title = 'Kéo nhãn này để đổi vị trí ô camera; kéo trên phần hình để ghép cam phụ' +
-                (perf ? ` · Camera báo: ${perf.sourceFps.toFixed(1)} FPS · ${perf.width}×${perf.height}. FPS vẽ canvas, chưa đo FPS file.` : '');
+            label.title = t("Kéo nhãn này để đổi vị trí ô camera; kéo trên phần hình để ghép cam phụ") +
+                (perf ? ` ${t("· Camera báo:")} ${perf.sourceFps.toFixed(1)} FPS · ${perf.width}×${perf.height}${t(". FPS vẽ canvas, chưa đo FPS file.")}` : '');
             resolutionSelect.disabled = cameraLayoutBusy([state, cameraStates.get(state.masterDeviceId)]);
             pipSelect.disabled = cameraLayoutBusy([state, state.pipState]);
             // Kiểm tra xem camera này có đang bật chế độ PiP không
@@ -2021,7 +1884,7 @@ async function initCameras() {
 
                 // [THÊM MỚI] Logic hiển thị Tracking Code
                 if (state.currentCode) {
-                    const trackingLabel = `Tracking: ${state.currentCode}`;
+                    const trackingLabel = `${t('Mã vận đơn')} · ${state.currentCode}`;
                     if (trackingDisplay.textContent !== trackingLabel) trackingDisplay.textContent = trackingLabel;
                     trackingDisplay.style.display = 'block';
                 } else {
@@ -2068,7 +1931,7 @@ async function initCameras() {
 function showError(msg) {
     statusMessage.textContent = msg;
     statusMessage.style.display = 'block';
-    statusMessage.style.color = '#ff6b6b';
+    statusMessage.style.color = '';
 }
 
 function scheduleCameraDeviceRefresh(delay = 500) {
@@ -2082,7 +1945,7 @@ function scheduleCameraDeviceRefresh(delay = 500) {
             if (unchanged) return; // Ignore microphone/speaker changes.
             if ([...cameraStates.values()].some(state => state.isRecording)) {
                 // Preserve ongoing recordings; apply the new camera list once all are stopped.
-                statusMessage.textContent = 'Danh sách camera đã thay đổi. Sẽ tự cập nhật khi dừng quay.';
+                statusMessage.textContent = t("Danh sách camera đã thay đổi. Sẽ tự cập nhật khi dừng quay.");
                 statusMessage.style.display = 'block';
                 statusMessage.style.color = '';
                 scheduleCameraDeviceRefresh(1000);
@@ -2097,7 +1960,7 @@ function scheduleCameraDeviceRefresh(delay = 500) {
 
 refreshBtn.addEventListener('click', () => {
     if (cameraLayoutBusy([...cameraStates.values()])) {
-        showError('Dừng quay trước khi làm mới danh sách camera.');
+        showError(t("Dừng quay trước khi làm mới danh sách camera."));
         return;
     }
     if (!workerReady) { scannerRestarts = 0; initScannerWorker(); }
@@ -2124,6 +1987,7 @@ let employees = [];
 function loadSettings() {
     // Load từ backend config trước (persistent), rồi fallback về localStorage
     fetch('/api/settings').then(r => r.json()).then(data => {
+        document.getElementById('video-folder').textContent = data.videoFolder || '';
         const s = (data && data.settings) || {};
         if (Object.keys(s).length > 0) {
             // Có settings từ server -> ghi vào localStorage và UI
@@ -2207,12 +2071,12 @@ function updateExtraRecordingState() {
         extraRecordingInput.value = 0;
         extraRecordingInput.style.opacity = '0.5';
         extraRecordingInput.style.cursor = 'not-allowed';
-        extraRecordingDesc.textContent = 'Tự động kết thúc khi quét vận đơn mới';
+        extraRecordingDesc.textContent = t("Tự động kết thúc khi quét vận đơn mới");
     } else {
         extraRecordingInput.disabled = false;
         extraRecordingInput.style.opacity = '1';
         extraRecordingInput.style.cursor = '';
-        extraRecordingDesc.textContent = 'Thời gian ghi hình thêm trước khi lưu video';
+        extraRecordingDesc.textContent = t("Thời gian ghi hình thêm trước khi lưu video");
 
         const originalValue = localStorage.getItem('extraRecordingOriginal');
         if (originalValue && originalValue !== '0') {
@@ -2383,8 +2247,8 @@ function renderEmployeeList() {
             const empCode = `SNV-${String(index + 1).padStart(3, '0')}`;
             return `
             <div class="employee-item">
-                <span class="employee-name">${emp} (${empCode})</span>
-                <button class="remove-employee-btn" onclick="removeEmployee(${index})">Remove</button>
+                <span class="employee-name">${htmlText(emp)} (${empCode})</span>
+                <button class="remove-employee-btn" onclick="removeEmployee(${index})">${t("Remove")}</button>
             </div>
         `}).join('');
     }
@@ -2394,7 +2258,7 @@ function updateEmployeeSelectors() {
     const employeeSelects = document.querySelectorAll('.employee-selector');
     employeeSelects.forEach(select => {
         const currentValue = select.value;
-        select.innerHTML = '<option value="">Chọn Nhân Viên</option>';
+        select.innerHTML = `<option value="">${t("Chọn Nhân Viên")}</option>`;
 
         employees.forEach(emp => {
             const option = document.createElement('option');
@@ -2528,7 +2392,7 @@ async function loadStatistics(isFetchAll = false) {
             const endDate = statsEndDate.value;
 
             if (!startDate || !endDate) {
-                alert("Vui lòng chọn ngày bắt đầu và kết thúc.");
+                alert(t("Vui lòng chọn ngày bắt đầu và kết thúc."));
                 return;
             }
             payload = {
@@ -2587,7 +2451,7 @@ function processStatistics(data) {
 
     // 2. Cập nhật Dropdown Filter
     const currentSelection = statsEmployeeFilter.value; // Giữ lại lựa chọn hiện tại
-    statsEmployeeFilter.innerHTML = '<option value="all">Tất cả</option>';
+    statsEmployeeFilter.innerHTML = `<option value="all">${t("Tất cả")}</option>`;
 
     Array.from(uniqueEmployees).sort().forEach(empName => {
         const option = document.createElement('option');
@@ -2709,7 +2573,7 @@ function updateCameraStatsTable() {
             : '--';
 
         row.innerHTML = `
-            <td>${camera}</td>
+            <td>${htmlText(camera)}</td>
             <td>${stats.simple}</td>
             <td>${stats.returned}</td>
             <td>${stats.totalVideos}</td>
@@ -2724,7 +2588,7 @@ function updateCameraStatsTable() {
         const row = document.createElement('tr');
         row.innerHTML = `
             <td colspan="5" style="text-align: center; color: #8b92a7;">
-                Không có dữ liệu
+                ${t("Không có dữ liệu")}
             </td>
         `;
         tbody.appendChild(row);
@@ -2736,7 +2600,7 @@ function searchTrackingCode() {
     const searchTerm = searchTrackingInput.value.trim();
 
     if (!searchTerm) {
-        alert('Vui lòng nhập mã vận đơn để tìm kiếm!');
+        alert(t("Vui lòng nhập mã vận đơn để tìm kiếm!"));
         return;
     }
 
@@ -2755,6 +2619,10 @@ function searchTrackingCode() {
 }
 
 // Function to display search results
+function htmlText(value) {
+    return String(value ?? '').replace(/[&<>"']/g, ch => ({'&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;'})[ch]);
+}
+
 function displaySearchResults(results, searchTerm) {
     searchResultsList.innerHTML = '';
 
@@ -2764,10 +2632,10 @@ function displaySearchResults(results, searchTerm) {
             <div style="text-align: center; padding: 40px; color: #8b92a7;">
                 <div style="font-size: 3rem; margin-bottom: 16px;">📦</div>
                 <div style="font-size: 1rem; font-weight: 600; margin-bottom: 8px;">
-                    Không tìm thấy kết quả
+                    ${t("Không tìm thấy kết quả")}
                 </div>
                 <div style="font-size: 0.875rem;">
-                    Không có video nào với mã vận đơn "${searchTerm}"
+                    ${t("Không có video nào với mã vận đơn \"")}${htmlText(searchTerm)}"
                 </div>
             </div>
         `;
@@ -2797,7 +2665,7 @@ function createSearchResultItem(video) {
 
     // Format timestamp
     const timestamp = video.timestamp ? new Date(video.timestamp) : null;
-    const dateStr = timestamp ? timestamp.toLocaleString('vi-VN') : 'Không rõ';
+    const dateStr = timestamp ? timestamp.toLocaleString(uiLocale) : t("Không rõ");
 
     // Get employee/camera name
     const employee = video.employee || `Camera ${video.cameraId || '?'}`;
@@ -2817,15 +2685,15 @@ function createSearchResultItem(video) {
     const info = document.createElement('div');
     info.className = 'search-result-info';
     info.innerHTML = `
-        <div class="search-result-code">📦 ${video.code}</div>
+        <div class="search-result-code">📦 ${htmlText(video.code)}</div>
         <div class="search-result-meta">
-            🎥 ${employee} |
+            🎥 ${htmlText(employee)} |
             📅 ${dateStr} |
             💾 ${sizeInMB} MB |
             ⏱️ ${durationStr}
         </div>
         <div class="search-result-meta" style="margin-top: 4px; font-size: 0.75rem;">
-            📁 ${video.filename}
+            📁 ${htmlText(video.filename)}
         </div>
     `;
 
@@ -2838,7 +2706,7 @@ function createSearchResultItem(video) {
         // Tạo nút Copy Link thay vì Mở Drive
         const driveLinkBtn = document.createElement('button');
         driveLinkBtn.className = 'drive-link-btn';
-        driveLinkBtn.textContent = '📋 Copy Link'; // Đổi nhãn nút
+        driveLinkBtn.textContent = t("📋 Copy Link"); // Đổi nhãn nút
 
         driveLinkBtn.onclick = async () => {
             try {
@@ -2846,8 +2714,8 @@ function createSearchResultItem(video) {
                 await navigator.clipboard.writeText(video.googleDriveLink);
 
                 // [UX] Hiệu ứng thông báo đã copy thành công
-                const originalText = '📋 Copy Link';
-                driveLinkBtn.textContent = '✅ Đã Copy!';
+                const originalText = t("📋 Copy Link");
+                driveLinkBtn.textContent = t("✅ Đã Copy!");
                 driveLinkBtn.style.backgroundColor = '#10b981'; // Chuyển màu xanh lá tạm thời
 
                 // Trả lại trạng thái cũ sau 1.5 giây
@@ -2859,7 +2727,7 @@ function createSearchResultItem(video) {
             } catch (err) {
                 console.error('Failed to copy: ', err);
                 // Fallback nếu trình duyệt không hỗ trợ hoặc lỗi
-                alert('Không thể copy link. Bạn hãy thử chọn và copy thủ công.');
+                alert(t("Không thể copy link. Bạn hãy thử chọn và copy thủ công."));
             }
         };
         actions.appendChild(driveLinkBtn);
@@ -2867,7 +2735,7 @@ function createSearchResultItem(video) {
         // Show local download button
         const downloadBtn = document.createElement('button');
         downloadBtn.className = 'download-btn';
-        downloadBtn.textContent = '⬇️ Lưu video';
+        downloadBtn.textContent = t("⬇️ Lưu video");
         downloadBtn.onclick = () => {
             downloadVideo(video);
         };
@@ -2896,12 +2764,12 @@ function downloadVideo(video) {
     const relativePath = video.relativePath || video.filename;
 
     if (!relativePath) {
-        alert('Không tìm thấy đường dẫn video!');
+        alert(t("Không tìm thấy đường dẫn video!"));
         return;
     }
 
     // Create download link
-    const downloadUrl = `/Videos/${relativePath}`;
+    const downloadUrl = `/api/videos/download?path=${encodeURIComponent(relativePath)}`;
 
     console.log('[Statistics] Downloading:', downloadUrl);
 
@@ -2921,7 +2789,7 @@ function exportToExcel() {
     console.log('[Statistics] Exporting to Excel...');
 
     if (!statisticsData.videos || statisticsData.videos.length === 0) {
-        alert('Không có dữ liệu để xuất (theo bộ lọc hiện tại)!');
+        alert(t("Không có dữ liệu để xuất (theo bộ lọc hiện tại)!"));
         return;
     }
 
@@ -2929,17 +2797,17 @@ function exportToExcel() {
         let csvContent = '';
 
         // Metadata
-        const exportDate = new Date().toLocaleString('vi-VN');
+        const exportDate = new Date().toLocaleString(uiLocale);
         csvContent += `Báo cáo thống kê hiệu suất\n`;
-        csvContent += `Từ ngày: ${statsStartDate.value} - Đến ngày: ${statsEndDate.value}\n`;
-        csvContent += `Bộ lọc: ${statsEmployeeFilter.options[statsEmployeeFilter.selectedIndex].text}\n`;
-        csvContent += `Ngày xuất: ${exportDate}\n\n`;
+        csvContent += `${t("Từ ngày:")} ${statsStartDate.value} ${t("- Đến ngày:")} ${statsEndDate.value}\n`;
+        csvContent += `${t("Bộ lọc:")} ${statsEmployeeFilter.options[statsEmployeeFilter.selectedIndex].text}\n`;
+        csvContent += `${t("Ngày xuất:")} ${exportDate}\n\n`;
 
         // Summary
         csvContent += `TỔNG QUAN\n`;
-        csvContent += `Tổng số video,${statisticsData.totalVideos}\n`;
-        csvContent += `Mã vận đơn duy nhất,${statisticsData.uniqueCodes}\n`;
-        csvContent += `Đơn hoàn,${statisticsData.returnOrdersCount}\n\n`;
+        csvContent += `${t("Tổng số video,")}${statisticsData.totalVideos}\n`;
+        csvContent += `${t("Mã vận đơn duy nhất,")}${statisticsData.uniqueCodes}\n`;
+        csvContent += `${t("Đơn hoàn,")}${statisticsData.returnOrdersCount}\n\n`;
 
         // Details
         // [QUAN TRỌNG] Thêm cột Link Google Drive
@@ -2954,7 +2822,7 @@ function exportToExcel() {
             // Quote để tránh lỗi CSV nếu mã chứa dấu phẩy
             const code = `"${video.code || 'N/A'}"`;
             const employee = `"${video.employee || `Camera ${video.cameraId || '?'}`}"`;
-            const timestamp = video.timestamp ? new Date(video.timestamp).toLocaleString('vi-VN') : 'N/A';
+            const timestamp = video.timestamp ? new Date(video.timestamp).toLocaleString(uiLocale) : 'N/A';
             const sizeInMB = video.size ? (video.size / (1024 * 1024)).toFixed(2) : '0';
 
             let durationStr = '--';
@@ -2965,7 +2833,7 @@ function exportToExcel() {
             }
 
             const filename = `"${video.filename || 'N/A'}"`;
-            const status = video.uploaded ? 'Đã upload' : 'Local';
+            const status = video.uploaded ? t("Đã upload") : 'Local';
 
             csvContent += `${stt},${code},${employee},${timestamp},${sizeInMB},${durationStr},${filename},${status}\n`;
         });
@@ -2987,18 +2855,13 @@ function exportToExcel() {
 
     } catch (error) {
         console.error('Export Error:', error);
-        alert('Lỗi xuất Excel: ' + error.message);
+        alert(`${t("Lỗi xuất Excel:")} ` + error.message);
     }
 }
 
 // ========== CẢNH BÁO KHI ĐÓNG TRÌNH DUYỆT ==========
 
-window.addEventListener('beforeunload', function (e) {
-    const message = 'Bạn có chắc chắn muốn thoát?';
-    e.preventDefault();
-    e.returnValue = message;
-    return message;
-});
+
 
 // ========== QUICK SEARCH HEADER LOGIC ==========
 
@@ -3017,14 +2880,14 @@ headerQuickSearch.addEventListener('keydown', async (e) => {
         headerQuickSearch.blur();
 
         searchResults.style.display = 'block';
-        searchResultsList.innerHTML = '<div style="padding:20px; text-align:center">⏳ Đang đồng bộ toàn bộ dữ liệu...</div>';
+        searchResultsList.innerHTML = `<div style="padding:20px; text-align:center">${t("⏳ Đang đồng bộ toàn bộ dữ liệu...")}</div>`;
 
         try {
             await loadStatistics(true);
             searchTrackingCode();
         } catch (error) {
             console.error("[Quick Search] Error:", error);
-            searchResultsList.innerHTML = '<div style="color:red; text-align:center">Lỗi khi tải dữ liệu. Vui lòng thử lại.</div>';
+            searchResultsList.innerHTML = `<div style="color:red; text-align:center">${t("Lỗi khi tải dữ liệu. Vui lòng thử lại.")}</div>`;
         }
     }
 });
@@ -3062,7 +2925,7 @@ window.addEventListener('keydown', event => {
 });
 
 videoPlayer.addEventListener('error', () => {
-    videoPlayerError.textContent = 'Không phát được video. File có thể đã mất hoặc định dạng không được trình duyệt hỗ trợ. Hãy thử Tải lại để kiểm tra file.';
+    videoPlayerError.textContent = t("Không phát được video. File có thể đã mất hoặc định dạng không được trình duyệt hỗ trợ. Hãy thử Tải lại để kiểm tra file.");
     videoPlayerError.hidden = false;
 });
 
@@ -3094,8 +2957,8 @@ videosModal.addEventListener('mousedown', (e) => {
 });
 
 async function loadVideosList() {
-    videosList.innerHTML = '<div style="text-align:center; padding:40px; color:var(--text-secondary);">⏳ Đang tải...</div>';
-    videosAvailableCount.textContent = 'Đang kiểm tra video...';
+    videosList.innerHTML = `<div style="text-align:center; padding:40px; color:var(--text-secondary);">${t("⏳ Đang tải...")}</div>`;
+    videosAvailableCount.textContent = t("Đang kiểm tra video...");
 
     try {
         const resp = await fetch('/api/videos/list', {
@@ -3107,14 +2970,14 @@ async function loadVideosList() {
         videosData = data.groups || [];
         const availableCount = videosData.reduce((sum, group) => sum + (group.availableCount || 0), 0);
         const totalCount = videosData.reduce((sum, group) => sum + group.totalCount, 0);
-        videosAvailableCount.textContent = `${availableCount}/${totalCount} video trên máy${totalCount > availableCount ? ` · ${totalCount - availableCount} thiếu file` : ''}`;
+        videosAvailableCount.textContent = `${availableCount}/${totalCount} ${t("video trên máy")}${totalCount > availableCount ? ` · ${totalCount - availableCount} ${t("thiếu file")}` : ''}`;
         downloadAllVideos.hidden = availableCount === 0;
 
         renderVideosList();
     } catch (err) {
-        videosAvailableCount.textContent = 'Không kiểm tra được video';
+        videosAvailableCount.textContent = t("Không kiểm tra được video");
         downloadAllVideos.hidden = true;
-        videosList.innerHTML = `<div style="text-align:center; padding:40px; color:var(--accent-red);">Lỗi: ${err.message}</div>`;
+        videosList.innerHTML = `<div style="text-align:center; padding:40px; color:var(--accent-red);">${t("Lỗi:")} ${htmlText(err.message)}</div>`;
     }
 }
 
@@ -3123,7 +2986,7 @@ function renderVideosList() {
         videosList.innerHTML = `
             <div style="text-align:center; padding:40px; color:var(--text-secondary);">
                 <div style="font-size:3rem; margin-bottom:12px;">📁</div>
-                <div>Chưa có video nào</div>
+                <div>${t("Chưa có video nào")}</div>
             </div>`;
         return;
     }
@@ -3143,7 +3006,7 @@ function renderVideosList() {
             <div class="video-date-stats">
                 <span>${group.totalCount} video</span>
                 <span>${totalSize} MB</span>
-                <span>${group.availableCount}/${group.totalCount} trên máy</span>
+                <span>${group.availableCount}/${group.totalCount} ${t("trên máy")}</span>
             </div>
         `;
 
@@ -3161,11 +3024,11 @@ function renderVideosList() {
 
             const sizeMB = video.size ? (video.size / (1024 * 1024)).toFixed(1) : '?';
             const parts = video.filename.replace(/\.(mp4|webm)$/i, '').split('_');
-            const cameraLabel = parts[0] || 'Camera';
-            const code = parts.slice(1).join('_') || video.code || '';
+            const cameraLabel = video.employee || (video.cameraId ? `Camera ${video.cameraId}` : parts[0]);
+            const code = video.code || parts.slice(1).join('_') || '';
 
             item.innerHTML = `
-                <div class="video-card-thumb" role="button" tabindex="0" aria-label="Xem video">
+                <div class="video-card-thumb" role="button" tabindex="0" aria-label="${t("Xem video")}">
                     <div class="video-thumb-placeholder">🎬</div>
                     <div class="video-card-play">▶</div>
                     <div class="video-card-duration">${sizeMB} MB</div>
@@ -3195,7 +3058,7 @@ function renderVideosList() {
             if (video.available) {
                 const download = document.createElement('a');
                 download.className = 'videos-action-btn';
-                download.textContent = '⬇ Tải lại';
+                download.textContent = t("⬇ Tải lại");
                 download.href = `/api/videos/download?path=${encodeURIComponent(videoKey)}`;
                 actions.appendChild(download);
             } else {
@@ -3203,7 +3066,7 @@ function renderVideosList() {
                 thumb.setAttribute('aria-disabled', 'true');
                 const missing = document.createElement('span');
                 missing.className = 'video-missing';
-                missing.textContent = 'Không còn file trên máy này';
+                missing.textContent = t("Không còn file trên máy này");
                 actions.appendChild(missing);
             }
 
@@ -3291,13 +3154,13 @@ function renderVideosList() {
 
         // 1. Status bar
         const statusMap = {
-            'stopped': { dot: 'wa-dot-offline', text: '🔴 Bot đang tắt' },
-            'starting': { dot: 'wa-dot-starting', text: '🟡 Đang khởi động...' },
-            'qr_pending': { dot: 'wa-dot-qr', text: '🟡 Chờ quét mã QR' },
-            'authenticated': { dot: 'wa-dot-starting', text: '🟡 Đã xác thực, đang kết nối...' },
-            'connected': { dot: 'wa-dot-connected', text: '🟢 Bot đang hoạt động' },
-            'disconnected': { dot: 'wa-dot-offline', text: '🔴 Bị ngắt kết nối' },
-            'error': { dot: 'wa-dot-error', text: '❌ Lỗi: ' + (last_error || 'Unknown') },
+            'stopped': { dot: 'wa-dot-offline', text: t("🔴 Bot đang tắt") },
+            'starting': { dot: 'wa-dot-starting', text: t("🟡 Đang khởi động...") },
+            'qr_pending': { dot: 'wa-dot-qr', text: t("🟡 Chờ quét mã QR") },
+            'authenticated': { dot: 'wa-dot-starting', text: t("🟡 Đã xác thực, đang kết nối...") },
+            'connected': { dot: 'wa-dot-connected', text: t("🟢 Bot đang hoạt động") },
+            'disconnected': { dot: 'wa-dot-offline', text: t("🔴 Bị ngắt kết nối") },
+            'error': { dot: 'wa-dot-error', text: `${t("❌ Lỗi:")} ` + (last_error || 'Unknown') },
         };
 
         const status = statusMap[bot_status] || statusMap['stopped'];
@@ -3497,8 +3360,8 @@ function renderVideosList() {
             ctx.fillStyle = '#999999';
             ctx.font = '14px Inter, sans-serif';
             ctx.textAlign = 'center';
-            ctx.fillText('QR không hiển thị được', 140, 130);
-            ctx.fillText('Quét QR trong CMD/Terminal', 140, 155);
+            ctx.fillText(t("QR không hiển thị được"), 140, 130);
+            ctx.fillText(t("Quét QR trong CMD/Terminal"), 140, 155);
         }
     }
 
@@ -3506,20 +3369,20 @@ function renderVideosList() {
     if (waRestartBtn) {
         waRestartBtn.addEventListener('click', async function () {
             waRestartBtn.disabled = true;
-            waRestartBtn.textContent = '⏳ Đang khởi động...';
+            waRestartBtn.textContent = t("⏳ Đang khởi động...");
             waAutoRestartAttempted = true; // Ngăn auto-restart conflict
             try {
                 var resp = await fetch('/api/whatsapp/restart', { method: 'POST' });
                 var data = await resp.json();
                 if (!data.success) {
-                    alert('Lỗi: ' + (data.message || 'Không thể khởi động lại bot'));
+                    alert(`${t("Lỗi:")} ` + (data.message || t("Không thể khởi động lại bot")));
                 }
             } catch (e) {
                 console.error('[WA] Restart error:', e);
-                alert('Lỗi khởi động bot: ' + e.message);
+                alert(`${t("Lỗi khởi động bot:")} ` + e.message);
             }
             waRestartBtn.disabled = false;
-            waRestartBtn.textContent = '🚀 Khởi động lại Bot';
+            waRestartBtn.textContent = t("🚀 Khởi động lại Bot");
             // Reset auto-restart counter khi user bấm thủ công
             waAutoRestartCount = 0;
             waAutoRestartExhausted = false;
@@ -3531,7 +3394,7 @@ function renderVideosList() {
     // Nút: Ngắt kết nối
     if (waDisconnectBtn) {
         waDisconnectBtn.addEventListener('click', async function () {
-            if (!confirm('Bạn có chắc muốn ngắt kết nối WhatsApp Bot?')) return;
+            if (!confirm(t("Bạn có chắc muốn ngắt kết nối WhatsApp Bot?"))) return;
             waDisconnectBtn.disabled = true;
             waAutoRestartAttempted = true; // Ngăn auto-restart ngay sau khi ngắt
             try {
@@ -3549,22 +3412,22 @@ function renderVideosList() {
     // Nút: Đổi tài khoản (logout + restart)
     if (waSwitchBtn) {
         waSwitchBtn.addEventListener('click', async function () {
-            if (!confirm('Đổi tài khoản sẽ xóa session hiện tại và yêu cầu quét QR mới. Tiếp tục?')) return;
+            if (!confirm(t("Đổi tài khoản sẽ xóa session hiện tại và yêu cầu quét QR mới. Tiếp tục?"))) return;
             waSwitchBtn.disabled = true;
-            waSwitchBtn.textContent = '⏳ Đang xử lý...';
+            waSwitchBtn.textContent = t("⏳ Đang xử lý...");
             waAutoRestartAttempted = true;
             try {
                 var resp = await fetch('/api/whatsapp/logout', { method: 'POST' });
                 var respData = await resp.json();
                 if (!respData.success) {
-                    alert('Lỗi: ' + (respData.message || 'Không thể đổi tài khoản'));
+                    alert(`${t("Lỗi:")} ` + (respData.message || t("Không thể đổi tài khoản")));
                 }
             } catch (e) {
                 console.error('[WA] Logout error:', e);
-                alert('Lỗi kết nối server: ' + e.message);
+                alert(`${t("Lỗi kết nối server:")} ` + e.message);
             }
             waSwitchBtn.disabled = false;
-            waSwitchBtn.textContent = '🔄 Đổi tài khoản';
+            waSwitchBtn.textContent = t("🔄 Đổi tài khoản");
             waAutoRestartCount = 0;
             waAutoRestartExhausted = false;
             setTimeout(function () { waAutoRestartAttempted = false; }, 30000);
@@ -3575,22 +3438,22 @@ function renderVideosList() {
     // Nút: Làm mới hoàn toàn (xóa toàn bộ session + kill Chrome + restart)
     if (waResetBtn) {
         waResetBtn.addEventListener('click', async function () {
-            if (!confirm('Làm mới hoàn toàn sẽ xóa toàn bộ phiên đăng nhập, kill Chrome cũ, và khởi động lại bot. Tiếp tục?')) return;
+            if (!confirm(t("Làm mới hoàn toàn sẽ xóa toàn bộ phiên đăng nhập, kill Chrome cũ, và khởi động lại bot. Tiếp tục?"))) return;
             waResetBtn.disabled = true;
-            waResetBtn.textContent = '⏳ Đang làm mới...';
+            waResetBtn.textContent = t("⏳ Đang làm mới...");
             waAutoRestartAttempted = true;
             try {
                 var resp = await fetch('/api/whatsapp/reset', { method: 'POST' });
                 var respData = await resp.json();
                 if (!respData.success) {
-                    alert('Lỗi: ' + (respData.message || 'Không thể làm mới bot'));
+                    alert(`${t("Lỗi:")} ` + (respData.message || t("Không thể làm mới bot")));
                 }
             } catch (e) {
                 console.error('[WA] Reset error:', e);
-                alert('Lỗi: ' + e.message);
+                alert(`${t("Lỗi:")} ` + e.message);
             }
             waResetBtn.disabled = false;
-            waResetBtn.textContent = '🧹 Làm mới hoàn toàn';
+            waResetBtn.textContent = t("🧹 Làm mới hoàn toàn");
             waAutoRestartCount = 0;
             waAutoRestartExhausted = false;
             setTimeout(function () { waAutoRestartAttempted = false; }, 30000);
@@ -3627,7 +3490,7 @@ function renderVideosList() {
     function aiRenderKeys(keys) {
         if (!aiKeysList) return;
         if (keys.length === 0) {
-            aiKeysList.innerHTML = '<div style="padding:16px;color:var(--text-secondary);font-size:0.85em;text-align:center;border:1px dashed var(--border-color);border-radius:8px;">Chưa có API key nào. Paste key vào ô bên trên để bắt đầu.</div>';
+            aiKeysList.innerHTML = `<div style="padding:16px;color:var(--text-secondary);font-size:0.85em;text-align:center;border:1px dashed var(--border-color);border-radius:8px;">${t("Chưa có API key nào. Paste key vào ô bên trên để bắt đầu.")}</div>`;
             return;
         }
 
@@ -3645,11 +3508,11 @@ function renderVideosList() {
             row1.style.cssText = 'display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;';
             row1.innerHTML =
                 '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">' +
-                '<span style="font-family:monospace;font-size:0.85em;color:var(--text-primary);">🔑 ' + k.masked + '</span>' +
-                '<span style="font-size:0.7em;padding:2px 6px;border-radius:4px;background:rgba(99,102,241,0.15);color:#818cf8;">' + providerName + '</span>' +
+                '<span style="font-family:monospace;font-size:0.85em;color:var(--text-primary);">🔑 ' + htmlText(k.masked) + '</span>' +
+                '<span style="font-size:0.7em;padding:2px 6px;border-radius:4px;background:rgba(99,102,241,0.15);color:#818cf8;">' + htmlText(providerName) + '</span>' +
                 '<span style="font-size:0.7em;color:' + statusColor + ';font-weight:600;">' + statusIcon + '</span>' +
                 '</div>' +
-                '<button class="ai-del-btn" data-index="' + k.index + '" style="background:var(--accent-red,#ef4444);color:#fff;border:none;border-radius:4px;padding:3px 8px;cursor:pointer;font-size:0.8em;" title="Xóa key">✕</button>';
+                '<button class="ai-del-btn" data-index="' + k.index + `" style="background:var(--accent-red,#ef4444);color:#fff;border:none;border-radius:4px;padding:3px 8px;cursor:pointer;font-size:0.8em;" title="${t("Xóa key")}">✕</button>`;
 
             // Row 2: model selector + refresh
             var row2 = document.createElement('div');
@@ -3667,7 +3530,7 @@ function renderVideosList() {
             // Populate with current model
             var defaultOpt = document.createElement('option');
             defaultOpt.value = '';
-            defaultOpt.textContent = '-- Chọn model --';
+            defaultOpt.textContent = t("-- Chọn model --");
             select.appendChild(defaultOpt);
 
             if (k.model) {
@@ -3727,7 +3590,7 @@ function renderVideosList() {
     }
 
     function aiPopulateSelect(select, models, currentModel) {
-        select.innerHTML = '<option value="">-- Chọn model --</option>';
+        select.innerHTML = `<option value="">${t("-- Chọn model --")}</option>`;
         models.forEach(function (m) {
             var opt = document.createElement('option');
             opt.value = m;
@@ -3741,10 +3604,10 @@ function renderVideosList() {
     if (aiAddKeyBtn) {
         aiAddKeyBtn.addEventListener('click', async function () {
             var key = aiKeyInput ? aiKeyInput.value.trim() : '';
-            if (!key) { alert('Vui lòng nhập API key!'); return; }
+            if (!key) { alert(t("Vui lòng nhập API key!")); return; }
 
             aiAddKeyBtn.disabled = true;
-            aiAddKeyBtn.textContent = '⏳ Đang thêm...';
+            aiAddKeyBtn.textContent = t("⏳ Đang thêm...");
 
             try {
                 var resp = await fetch('/api/ai/config', {
@@ -3775,20 +3638,20 @@ function renderVideosList() {
                         }, 200);
                     }
                 } else {
-                    alert(data.error || data.message || 'Lỗi thêm key');
+                    alert(data.error || data.message || t("Lỗi thêm key"));
                 }
             } catch (e) {
-                alert('Lỗi: ' + e.message);
+                alert(`${t("Lỗi:")} ` + e.message);
             }
 
             aiAddKeyBtn.disabled = false;
-            aiAddKeyBtn.textContent = '➕ Thêm Key';
+            aiAddKeyBtn.textContent = t("➕ Thêm Key");
         });
     }
 
     // Remove key
     async function aiRemoveKey(index) {
-        if (!confirm('Xóa API key này?')) return;
+        if (!confirm(t("Xóa API key này?"))) return;
         try {
             var resp = await fetch('/api/ai/config', {
                 method: 'POST',
@@ -3797,8 +3660,8 @@ function renderVideosList() {
             });
             var data = await resp.json();
             if (data.success) aiLoadConfig();
-            else alert(data.error || data.message || 'Lỗi xóa key');
-        } catch (e) { alert('Lỗi: ' + e.message); }
+            else alert(data.error || data.message || t("Lỗi xóa key"));
+        } catch (e) { alert(`${t("Lỗi:")} ` + e.message); }
     }
 
     // Fetch models for a specific key
@@ -3819,10 +3682,10 @@ function renderVideosList() {
                 var current = sel.value;
                 aiPopulateSelect(sel, data.models, current);
             } else {
-                alert('❌ ' + (data.message || 'Không thể lấy models'));
+                alert('❌ ' + (data.message || t("Không thể lấy models")));
             }
         } catch (e) {
-            alert('Lỗi: ' + e.message);
+            alert(`${t("Lỗi:")} ` + e.message);
         }
 
         if (btn) { btn.disabled = false; btn.textContent = '🔄 Models'; }

@@ -3,7 +3,7 @@ const root=path.join(__dirname,'..'),file=[path.join(root,'public/script.js'),pa
 const section=source.slice(source.indexOf('let scannerWorker ='),source.indexOf('function getScanDelay'));
 let next={code:'SHORT128123',requiresConfirmation:true};const queue=[],video={readyState:2,videoWidth:1280,videoHeight:720};
 class Worker{constructor(){this.listeners=new Map();}addEventListener(name,fn){this.listeners.set(name,fn);}terminate(){}postMessage({data}){queue.push(data);queueMicrotask(()=>this.listeners.get('message')({data:{type:'result',scanId:data.scanId,...next}}));}}
-const context=vm.createContext({Worker,document:{querySelectorAll:()=>[],createElement:()=>({getContext:()=>({drawImage(){},getImageData:()=>({data:new Uint8ClampedArray(4)})})})},setTimeout,clearTimeout,console:{log(){},warn(){},error(){}},showError(){},Date,Promise});
+const context=vm.createContext({t: value => value,Worker,document:{querySelectorAll:()=>[],createElement:()=>({getContext:()=>({drawImage(){},getImageData:()=>({data:new Uint8ClampedArray(4)})})})},setTimeout,clearTimeout,console:{log(){},warn(){},error(){}},showError(){},Date,Promise});
 vm.runInContext(section+'\ninitScannerWorker();scannerWorker.listeners.get("message")({data:{type:"ready"}});clearTimeout(scannerStartupTimeout);',context);
 (async()=>{
  assert.equal(await context.scanCode(video),null,'One low-line-count result must not start recording');assert.equal(await context.scanCode(video),'SHORT128123','Matching independent frame confirms Code128');

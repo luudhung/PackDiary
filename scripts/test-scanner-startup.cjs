@@ -7,7 +7,7 @@ const checks=[];
 for(const readyState of ['complete','loading']){
  const workers=[],events=new Map(),badge={dataset:{}};
  class Worker{constructor(url){this.url=url;this.events=new Map();workers.push(this);}addEventListener(name,callback){this.events.set(name,callback);}terminate(){this.terminated=true;}}
- const context=vm.createContext({Worker,window:{addEventListener:(name,fn)=>events.set(name,fn)},document:{readyState,querySelectorAll:()=>[badge]},setTimeout:()=>1,clearTimeout(){},console:{log(){},warn(){},error(){}},showError(message){context.lastError=message;},audioCache:new Map()});
+ const context=vm.createContext({t: value => value,Worker,window:{addEventListener:(name,fn)=>events.set(name,fn)},document:{readyState,querySelectorAll:()=>[badge]},setTimeout:()=>1,clearTimeout(){},console:{log(){},warn(){},error(){}},showError(message){context.lastError=message;},audioCache:new Map()});
  vm.runInContext(section('let scannerWorker =','class CameraState'),context);
  assert.equal(workers.length,1,`Scanner must initialize when engine is injected with document.readyState=${readyState}, without another window.load event`);
  assert.equal(workers[0].url,'scanner-worker.js');workers[0].events.get('message')({data:{type:'ready'}});
@@ -18,8 +18,8 @@ for(const readyState of ['complete','loading']){
 (async()=>{
  const calls=[],requests=[];
  const states=new Map();
- const context=vm.createContext({cameraStates:states,URL,Date,localStorage:{getItem:()=>null},setTimeout:()=>1,clearTimeout(){},console:{log(){}},getEmployees:()=>[],playSound(){},stopScanning(){},startRecording:(state,_main,pip)=>{calls.push({code:state.currentCode,type:state.orderType,duplicate:state.isDuplicateRecording,pip:!!pip});state.isRecording=true;},fetch:async(_url,options)=>{requests.push(JSON.parse(options.body));return {ok:true,json:async()=>({exists:true})};}});
- vm.runInContext(section('function isUrl(', 'async function findNextAvailableFilename(')+section('async function handlePipCodeDetection(', '// ========== SCANNING LOOP'),context);
+ const context=vm.createContext({t: value => value,cameraStates:states,AbortSignal,URL,Date,localStorage:{getItem:()=>null},setTimeout:()=>1,clearTimeout(){},console:{log(){}},getEmployees:()=>[],playSound(){},stopScanning(){},startRecording:(state,_main,pip)=>{calls.push({code:state.currentCode,type:state.orderType,duplicate:state.isDuplicateRecording,pip:!!pip});state.isRecording=true;},fetch:async(_url,options)=>{requests.push(JSON.parse(options.body));return {ok:true,json:async()=>({exists:true})};}});
+ vm.runInContext(section('function isUrl(', 'async function startRecording(')+section('async function handlePipCodeDetection(', '// ========== SCANNING LOOP'),context);
  for(const type of ['normal','return']){
   const single={deviceId:'cam-'+type,cameraIndex:0,lastScanTime:0,orderType:type,isRecording:false,scanEnabled:true};states.set(single.deviceId,single);await context.handleCodeDetection(single,'OLDORDER123456',{});
   const main={deviceId:'pip-'+type,cameraIndex:1,lastScanTime:0,orderType:type,isRecording:false,pipState:{scanEnabled:true}};states.set(main.deviceId,main);await context.handlePipCodeDetection(main,'OLDORDER123456',{},{});

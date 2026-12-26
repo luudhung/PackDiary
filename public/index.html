@@ -1,10 +1,10 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="vi">
 
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>CamĐóngHàng</title>
+    <title>PackDiary</title>
     <link rel="icon" type="image/svg+xml" href="/public/favicon.svg">
     <link rel="icon" type="image/x-icon" href="/public/favicon.ico">
     <link rel="icon" type="image/png" sizes="32x32" href="/public/favicon-32x32.png">
@@ -12,72 +12,47 @@
     <link rel="apple-touch-icon" sizes="180x180" href="/public/apple-touch-icon.png">
     <!-- PWA icons (cho app mode) -->
     <link rel="manifest" href="/public/manifest.json">
-    <meta name="theme-color" content="#1e2a3a">
+    <meta name="theme-color" content="#112d4e">
     <link rel="stylesheet" href="styles.css">
-    <!-- Google Fonts -->
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600&display=swap" rel="stylesheet">
-    <!-- Barcode decoding runs in scanner-worker.js with local WASM. -->
-    <!-- QR Code generator for WhatsApp Bot (local, works offline) -->
+    <link rel="stylesheet" href="workstation.css">
+    <script src="locales.js"></script>
+    <script src="locale.js"></script>
     <script src="qrcode.min.js"></script>
-    <script>
-        // Hàm chặn sự kiện
-        function disableShortcuts(e) {
-            // 1. Chặn F12
-            if (e.key === 'F12' || e.keyCode === 123) {
-                e.preventDefault();
-                e.stopPropagation();
-                return false;
-            }
-
-            // 2. Chặn các tổ hợp phím Ctrl (Ctrl+S, Ctrl+U, Ctrl+P, Ctrl+Shift+I...)
-            if (e.ctrlKey || e.metaKey) { // Hỗ trợ cả phím Command trên Mac nếu cần
-                const key = e.key.toLowerCase();
-                const code = e.keyCode;
-
-                // Danh sách các phím muốn chặn khi nhấn cùng Ctrl
-                // s=83 (Save), u=85 (Source), p=80 (Print), j=74 (Console), i=73 (DevTools), c=67 (Inspect)
-                if (key === 's' || code === 83 ||
-                    key === 'u' || code === 85 ||
-                    key === 'p' || code === 80 ||
-                    (e.shiftKey && (key === 'i' || code === 73 || key === 'j' || code === 74 || key === 'c' || code === 67))) {
-
-                    e.preventDefault();     // Ngăn chặn hành động mặc định
-                    e.stopPropagation();    // Ngăn sự kiện nổi lên trên
-                    e.stopImmediatePropagation(); // Chặn ngay lập tức các listener khác
-                    return false;
-                }
-            }
-        }
-
-        // Gắn sự kiện vào window ở chế độ CAPTURING (true)
-        // Đây là chìa khóa để chặn Ctrl+S hiệu quả
-        window.addEventListener('keydown', disableShortcuts, true);
-
-        // Chặn chuột phải
-        window.addEventListener('contextmenu', function (e) {
-            e.preventDefault();
-            e.stopPropagation();
-            return false;
-        }, true);
-    </script>
 </head>
 
 <body>
     <div class="header">
-        <h1>CamĐóngHàng</h1>
+        <div class="brand"><span class="brand-mark" aria-hidden="true">◉</span>PackDiary</div>
         <div class="header-buttons">
-            <button id="setup-guide-btn" title="Hướng dẫn bố trí camera và quay đơn từng bước">ⓘ Hướng dẫn setup</button>
-            <button id="reset-layout-btn" title="Tách tất cả cam phụ, hiển thị mỗi camera một ô">↺ Reset bố cục</button>
             <div class="quick-search-container">
                 <input type="text" id="header-quick-search" placeholder="🔍 Tìm nhanh vận đơn...">
             </div>
             <button id="videos-btn"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg> Videos</button>
             <button id="statistics-btn"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 20V10"/><path d="M12 20V4"/><path d="M6 20v-6"/></svg> Thống kê</button>
             <button id="settings-btn"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg> Cài đặt</button>
-            <button id="refresh-btn"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg> Refresh</button>
+            <select id="language" aria-label="Ngôn ngữ"><option value="vi">Tiếng Việt</option><option value="en">English</option><option value="fr">Français</option><option value="es">Español</option></select>
+            <button id="theme" aria-label="Đổi giao diện" title="Đổi giao diện">◐</button>
         </div>
     </div>
 
+    <section class="station-bar">
+        <h1>Bàn đóng hàng</h1>
+        <div class="station-tools">
+            <button id="inspect-open">Kiểm tra nhãn</button>
+            <button id="setup-guide-btn" title="Hướng dẫn bố trí camera và quay đơn từng bước">ⓘ Hướng dẫn setup</button>
+            <button id="reset-layout-btn" title="Tách tất cả cam phụ, hiển thị mỗi camera một ô">↺ Reset bố cục</button>
+            <button id="refresh-btn"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg> Refresh</button>
+        </div>
+    </section>
+    <section id="pending-recordings" aria-live="polite"></section>
+    <a id="last-saved" hidden></a>
+    <dialog id="inspect-dialog" aria-labelledby="inspect-heading">
+        <header><h2 id="inspect-heading">Kiểm tra nhãn</h2><button type="button" id="inspect-close" aria-label="Đóng">×</button></header>
+        <p>Chọn ảnh để xem định dạng và nội dung từng mã trên nhãn.</p>
+        <label class="file-picker">Chọn ảnh nhãn<input id="label-image" type="file" accept="image/*"></label>
+        <p role="status" id="inspection-status"></p>
+        <div id="inspection-results"></div>
+    </dialog>
     <!-- Settings Modal -->
     <div id="settings-modal" class="settings-modal">
         <div class="settings-content">
@@ -87,6 +62,7 @@
             </div>
 
             <div class="settings-body">
+                <div class="setting-item"><div class="setting-info"><div class="setting-label">Thư mục lưu video</div><div id="video-folder" class="setting-description"></div></div></div>
                 <!-- Chế độ đóng gói nhanh -->
                 <div class="setting-item">
                     <div class="setting-info">
@@ -111,6 +87,8 @@
                     </div>
                 </div>
 
+                <div class="setting-item"><div class="setting-info"><label for="auto-download" class="setting-label">Tự tải video sau khi lưu</label><div class="setting-description">Tải thêm một bản qua trình duyệt. Bản gốc nằm trong thư mục lưu đã chọn.</div></div>
+                    <label class="toggle-switch"><input type="checkbox" id="auto-download" aria-label="Tự tải video sau khi lưu"><span class="toggle-slider"></span></label></div>
                 <!-- Ghi âm thanh -->
                 <div class="setting-item">
                     <div class="setting-info">
@@ -430,10 +408,13 @@
         <!-- Cameras will be injected here -->
     </div>
 
-    <div id="status-message" class="status-message">Loading cameras...</div>
+    <div role="status" id="status-message" class="status-message">Loading cameras...</div>
 
+    <script>localizeStatic(document.body);</script>
+    <script src="recording-store.js"></script>
     <script src="setup-guide-host.js"></script>
     <script src="script.js"></script>
+    <script src="station.js"></script>
 </body>
 
 </html>
