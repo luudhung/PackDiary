@@ -3,7 +3,9 @@
 Ứng dụng quay video đóng hàng, đọc mã vận đơn, QR và mã vạch ngay trên máy.
 Phát triển bởi @luudhung.
 
-[Tải PackDiary từ GitHub (.zip)](https://github.com/luudhung/PackDiary/archive/refs/heads/main.zip)
+[Tải PackDiary chạy local (.zip)](https://github.com/luudhung/PackDiary/releases/latest)
+
+Bản chạy trong trình duyệt được phát triển trên [nhánh vercel](https://github.com/luudhung/PackDiary/tree/vercel) và triển khai tại [PackDiary Web](https://camdonghang.vercel.app).
 
 ## Chạy trên Windows
 
